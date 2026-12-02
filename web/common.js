@@ -1,0 +1,517 @@
+/* NextStop - shared helpers: API calls, dialogs, theme toggle and the live map.
+   All data comes from the Java WebServer's /api/ endpoints. */
+'use strict';
+
+const ROUTE_COLORS = { A: '#2563eb', B: '#ea580c' };   // loop A (clockwise) / loop B (counter-clockwise)
+function routeColor(code) { return ROUTE_COLORS[code] || '#475569'; }
+
+/* ---------------- storage that never throws ---------------- */
+const Store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
+};
+
+/* ---------------- theme (light / dark toggle) ---------------- */
+const Theme = {
+  current() {
+    const saved = Store.get('st_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+    return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  },
+  apply(t) {
+    document.documentElement.dataset.theme = t;
+    const meta = document.querySelector('meta[name=theme-color]');
+    if (meta) meta.content = t === 'dark' ? '#0b1120' : '#eef2f7';
+    document.querySelectorAll('[data-theme-btn]').forEach(b => b.textContent = t === 'dark' ? '☀️' : '🌙');
+  },
+  toggle() {
+    const t = this.current() === 'dark' ? 'light' : 'dark';
+    Store.set('st_theme', t);
+    this.apply(t);
+  }
+};
+Theme.apply(Theme.current());
+
+/* ---------------- API ---------------- */
+const Api = {
+  get token() { return Store.get('st_token'); },
+  set token(v) { Store.set('st_token', v); },
+
+  /** GET when params is undefined, otherwise POST form data. Throws {title, message, type, status}. */
+  async call(path, params) {
+    const opts = { headers: {} };
+    if (this.token) opts.headers['X-Token'] = this.token;
+    if (params !== undefined) {
+      opts.method = 'POST';
+      opts.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      opts.body = new URLSearchParams(params).toString();
+    }
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (e) {
+      throw { title: t('offline_title'), message: t('offline_msg'), status: 0 };
+    }
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* not JSON */ }
+    if (!res.ok) {
+      const err = { title: (data && data.type && I18N.en['err_' + data.type] ? t('err_' + data.type) : (data && data.title)) || t('error'), message: (data && data.error) || ('HTTP ' + res.status), type: data && data.type, status: res.status };
+      // a 401 on a logged-in request means the session ended; a wrong password or recovery code does not
+      const publicPaths = ['/api/login', '/api/signup', '/api/reset-password'];
+      if (res.status === 401 && !publicPaths.includes(path) && typeof onLoggedOut === 'function') onLoggedOut();
+      throw err;
+    }
+    return data;
+  }
+};
+
+/* ---------------- small helpers ---------------- */
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function $(sel, root) { return (root || document).querySelector(sel); }
+function $$(sel, root) { return Array.from((root || document).querySelectorAll(sel)); }
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+/** Bottom-sheet dialog. Resolves when closed. */
+function showDialog(title, html, kind) {
+  return new Promise(resolve => {
+    const back = document.createElement('div');
+    back.className = 'dialog-back';
+    back.innerHTML = `<div class="dialog ${kind || ''}" role="alertdialog" aria-modal="true">
+      <h2>${esc(title)}</h2><div style="white-space:pre-wrap">${html}</div>
+      <div class="actions"><button class="btn-primary">${esc(t('ok'))}</button></div></div>`;
+    document.body.appendChild(back);
+    const close = () => { back.remove(); resolve(); };
+    back.querySelector('.actions button').onclick = close;
+    back.addEventListener('click', e => { if (e.target === back) close(); });
+  });
+}
+function showError(err) { return showDialog(err.title || t('error'), esc(err.message || String(err)), 'error'); }
+
+function confirmDialog(title, message, okText) {
+  return new Promise(resolve => {
+    const back = document.createElement('div');
+    back.className = 'dialog-back';
+    back.innerHTML = `<div class="dialog" role="alertdialog" aria-modal="true"><h2>${esc(title)}</h2>
+      <div>${esc(message)}</div><div class="actions">
+      <button class="btn-soft" data-v="0">${esc(t('back'))}</button><button class="btn-danger-soft" data-v="1">${esc(okText || 'OK')}</button></div></div>`;
+    document.body.appendChild(back);
+    back.querySelectorAll('button').forEach(b => b.onclick = () => { back.remove(); resolve(b.dataset.v === '1'); });
+  });
+}
+
+/** A dialog holding a custom form. build(el) wires it up; return a close function.
+    onClose (optional) runs however the dialog is closed, including a tap outside it. */
+function formDialog(title, html, build, onClose) {
+  const back = document.createElement('div');
+  back.className = 'dialog-back';
+  back.innerHTML = `<div class="dialog" role="dialog" aria-modal="true"><h2>${esc(title)}</h2>${html}</div>`;
+  document.body.appendChild(back);
+  const close = () => { if (!back.isConnected) return; back.remove(); if (onClose) onClose(); };
+  back.addEventListener('click', e => { if (e.target === back) close(); });
+  build(back.querySelector('.dialog'), close);
+  return close;
+}
+
+function loadClass(pct) { return pct >= 90 ? 'high' : pct >= 70 ? 'mid' : ''; }
+function loadBar(pct) { return `<div class="loadbar ${loadClass(pct)}"><div style="width:${Math.min(100, pct)}%"></div></div>`; }
+function chip(status, text, cls) {
+  const label = text || (I18N.en['st_' + status] ? t('st_' + status) : String(status).replace(/_/g, ' '));
+  return `<span class="chip ${esc(cls || status)}">${esc(label)}</span>`;
+}
+
+/** Server-written times such as "Tomorrow 7:30 AM from UM Central" in the current language. */
+function trNext(s) {
+  return String(s || '').replace(' from ', ' ' + t('w_from') + ' ').replace(/^Tomorrow/, t('w_tomorrow')).replace(/^Monday/, t('w_monday'));
+}
+/** "Clockwise loop" / "Counter-clockwise loop" in the current language. */
+function routeLabel(code) { return I18N.en['loop_' + code] ? t('loop_' + code) : t('route_name', { code: code }); }
+/** Which way a loop goes, by stop name instead of "clockwise": "towards KK3 / KK4 / KK7" (its first stop after UM Central). */
+function loopVia(code) {
+  const r = state && state.routes.find(x => x.code === code);
+  return r ? t('towards', { stop: stopNameOf(r.stops[1]) }) : '';
+}
+function stopNameOf(id) { const s = state && state.stops.find(x => x.id === id); return s ? s.name : id; }
+/** The next stop a bus on this loop drives to after `stopId`: "towards APM". */
+function towardsFrom(code, stopId) {
+  const r = state && state.routes.find(x => x.code === code);
+  if (!r) return '';
+  const i = r.stops.indexOf(stopId);
+  return i < 0 ? '' : t('towards', { stop: stopNameOf(r.stops[(i + 1) % r.stops.length]) });
+}
+function routeBadge(code) { return `<span class="route-badge" data-route="${esc(code)}" title="${esc(t('filter_badge_title', { code: code }))}" style="background:${routeColor(code)};cursor:pointer">${esc(code)}</span>`; }
+
+/** Clicking any route badge filters the live map to that route only (click again to clear). */
+document.addEventListener('click', e => {
+  const badge = e.target.closest && e.target.closest('[data-route]');
+  // liveMap is declared with `let` in app.js, so it is a global but NOT window.liveMap
+  if (!badge || typeof liveMap === 'undefined' || !liveMap) return;
+  const code = badge.getAttribute('data-route');
+  liveMap.setRouteFilter(liveMap.filter === code ? null : code);
+});
+
+function metresBetween(lat1, lon1, lat2, lon2) {
+  const r = 6371000, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/** The server's service message in the current language (the server always sends English). */
+function serviceText(service) {
+  if (service.state === 'PRAYER') return t('svc_prayer');
+  if (service.state === 'CLOSED') return /weekend/i.test(service.message) ? t('svc_weekend') : t('svc_hours');
+  return t('svc_open');
+}
+
+function fridayText(text) {
+  if (!text) return '';
+  if (/^Today is Friday/.test(text)) return t('fri_morning');
+  if (/starts at 12:30/.test(text)) return t('fri_soon');
+  if (/break now/.test(text)) return t('fri_now');
+  return text;
+}
+
+/** Service banner (weekend, Friday prayer, outside hours, demo mode). */
+function serviceBanners(service) {
+  let html = '';
+  if (service.state === 'PRAYER') html += `<div class="banner red"><span class="em">🕌</span><div>${esc(serviceText(service))}</div></div>`;
+  else if (service.state === 'CLOSED') html += `<div class="banner red"><span class="em">⏸</span><div>${esc(serviceText(service))}</div></div>`;
+  else if (service.friday) html += `<div class="banner"><span class="em">🕌</span><div>${esc(fridayText(service.friday))}</div></div>`;
+  if (service.state !== 'OPEN' && service.demoMode) html += `<div class="banner info"><span class="em">🧪</span><div>${esc(t('demo_on'))}</div></div>`;
+  return html;
+}
+
+/* ---------------- Live campus map (Leaflet + OpenStreetMap) ---------------- */
+
+/** Real road shapes generated by tools/RoadGeometryTool.java from OpenStreetMap.
+    Maps "fromId|toId" to a list of [lat,lon] points, stored for BOTH directions
+    because one-way streets can differ. Empty = straight lines. */
+let ROAD_GEOMETRY = {};
+let ROAD_GEOMETRY_READY = fetch('road-geometry.json')
+  .then(r => r.ok ? r.json() : {})
+  .then(g => { ROAD_GEOMETRY = g; })
+  .catch(() => {});
+
+/** Road network from the server (stop -> [neighbour, km]), used when two loop stops have no direct road. */
+let ROAD_ADJ = null;
+function setRoads(roads) {
+  ROAD_ADJ = {};
+  (roads || []).forEach(([a, b, km]) => {
+    (ROAD_ADJ[a] = ROAD_ADJ[a] || []).push([b, km]);
+    (ROAD_ADJ[b] = ROAD_ADJ[b] || []).push([a, km]);
+  });
+}
+
+/** Stops on the shortest road from a to b (Dijkstra, same idea as TransitSystem.shortestPath), or null. */
+function roadPath(a, b) {
+  if (!ROAD_ADJ || !ROAD_ADJ[a]) return null;
+  const dist = { [a]: 0 }, prev = {}, done = new Set();
+  for (;;) {
+    let u = null;
+    for (const k in dist) if (!done.has(k) && (u === null || dist[k] < dist[u])) u = k;
+    if (u === null) return null;
+    if (u === b) break;
+    done.add(u);
+    (ROAD_ADJ[u] || []).forEach(([v, km]) => {
+      if (!done.has(v) && (dist[v] === undefined || dist[u] + km < dist[v])) { dist[v] = dist[u] + km; prev[v] = u; }
+    });
+  }
+  const path = [b];
+  while (path[0] !== a) path.unshift(prev[path[0]]);
+  return path;
+}
+
+/** Points for the drive between two stops: the saved road shape, or the shortest road through other
+    stops when there is no direct road, or else a straight line. */
+function roadPoints(fromId, toId, byId, depth) {
+  const g = ROAD_GEOMETRY[fromId + '|' + toId] || ROAD_GEOMETRY[toId + '|' + fromId];
+  if (g && g.length > 1) return g.slice();   // a copy: callers may drop its first point
+  const direct = ROAD_ADJ && (ROAD_ADJ[fromId] || []).some(([v]) => v === toId);
+  if (!direct && !depth) {
+    const path = roadPath(fromId, toId);
+    if (path && path.length > 2) {
+      let pts = [];
+      for (let i = 0; i + 1 < path.length; i++) {
+        const leg = roadPoints(path[i], path[i + 1], byId, 1);
+        if (pts.length && leg.length && leg[0][0] === pts[pts.length - 1][0] && leg[0][1] === pts[pts.length - 1][1]) leg.shift();
+        pts = pts.concat(leg);
+      }
+      return pts;
+    }
+  }
+  const a = byId[fromId], b = byId[toId];
+  return a && b ? [[a.lat, a.lon], [b.lat, b.lon]] : [];
+}
+
+class LiveMap {
+  constructor(el) {
+    this.busMarkers = {};
+    this.groupMarkers = {};   // stop ID -> one "N buses" marker for buses waiting together
+    this.lastStop = {};       // plate -> stop the bus was at in the previous update (for animation)
+    this.onStopClick = null;  // set by app.js: tap a stop to choose it
+    this.stopMarkers = {};
+    this.filter = null;
+    this.drawn = false;
+    this.highlight = null;
+    this.highlightKey = '';
+    this.padBottom = 0;
+    this.map = L.map(el, { zoomControl: false, attributionControl: true, zoomSnap: 0.25 }).setView([3.1215, 101.6550], 15);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(this.map);
+  }
+
+  /** Space covered by the bottom sheet (or side panel) so the route is not hidden under it. */
+  setPadding(bottom, left) { this.padBottom = bottom || 0; this.padLeft = left || 0; }
+  fitOpts() { return { paddingTopLeft: [30 + (this.padLeft || 0), 80], paddingBottomRight: [30, 30 + this.padBottom], maxZoom: 17 }; }
+
+  resize() {
+    setTimeout(() => {
+      this.map.invalidateSize();
+      if (this.highlight) this.map.fitBounds(this.highlight.getBounds(), this.fitOpts());
+      else if (this.campus) this.map.fitBounds(this.campus, this.fitOpts());
+    }, 80);
+  }
+
+  update(state, opts) {
+    opts = opts || {};
+    if (!this.drawn) {
+      // wait for the road geometry so route lines follow real streets on first draw
+      ROAD_GEOMETRY_READY.then(() => { this.drawStatic(state); this.updateLive(state, opts); });
+      return;
+    }
+    this.updateLive(state, opts);
+  }
+
+  /** One-time drawing: route lines and the default campus view. */
+  drawStatic(state) {
+    if (this.drawn) return;
+    const byId = {};
+    state.stops.forEach(s => byId[s.id] = s);
+    this.byId = byId;
+    setRoads(state.roads);
+    this.routeLines = {};   // route code -> its polyline layers
+    this.stopMarkersByRoute = {}; // route code -> the stops it serves
+    // each official route as a thin coloured line, following real road shapes
+    state.routes.forEach((r, ri) => {
+      const ids = r.stops.concat([r.stops[0]]);
+      let pts = [];
+      for (let i = 0; i + 1 < ids.length; i++) {
+        const leg = roadPoints(ids[i], ids[i + 1], byId);
+        // drop the first point when it repeats the last one so the legs join up
+        if (pts.length && leg.length && leg[0][0] === pts[pts.length - 1][0] && leg[0][1] === pts[pts.length - 1][1]) leg.shift();
+        pts = pts.concat(leg);
+      }
+      if (pts.length > 1) {
+        const line = L.polyline(pts, { color: routeColor(r.code), weight: 4, opacity: .55 }).addTo(this.map);
+        line.on('click', () => this.setRouteFilter(this.filter === r.code ? null : r.code));
+        line.bindTooltip(() => t('route_click', { code: r.code }));
+        this.routeLines[r.code] = (this.routeLines[r.code] || []).concat(line);
+      }
+      r.stops.forEach(id => {
+        this.stopMarkersByRoute[id] = (this.stopMarkersByRoute[id] || []).concat(r.code);
+      });
+    });
+    // campus view = stops inside UM (exclude far-away PJ / Bangsar stops for the default zoom)
+    const core = state.stops.filter(s => metresBetween(s.lat, s.lon, 3.1215, 101.6560) < 1400).map(s => [s.lat, s.lon]);
+    this.campus = L.latLngBounds(core.length ? core : state.stops.map(s => [s.lat, s.lon]));
+    this.map.fitBounds(this.campus, this.fitOpts());
+    this.drawn = true;
+    this.initRoutePicker();
+    this.renderRoutePicker(null);
+  }
+
+  /** Show only one route's line (null = all routes). Highlights it and zooms to it. */
+  setRouteFilter(code) {
+    this.filter = code || null;
+    if (!this.routeLines) return;
+    Object.keys(this.routeLines).forEach(rc => {
+      const active = !this.filter || rc === this.filter;
+      this.routeLines[rc].forEach(line => {
+        line.setStyle({ opacity: active ? .9 : .12, weight: active ? 5 : 3 });
+        if (active) line.bringToFront();
+      });
+    });
+    if (this.filter && this.routeLines[this.filter] && this.routeLines[this.filter].length) {
+      this.map.fitBounds(this.routeLines[this.filter][0].getBounds(), this.fitOpts());
+    } else if (this.campus) {
+      this.map.fitBounds(this.campus, this.fitOpts());
+    }
+    document.dispatchEvent(new CustomEvent('routefilter', { detail: this.filter }));
+    if (this.pickerReady) this.renderRoutePicker(this.filter);
+  }
+
+  /** Build/refresh the mini route dropdown (top right). Called once after drawStatic. */
+  initRoutePicker() {
+    if (this.pickerReady) return;
+    const wrap = document.getElementById('routePicker');
+    const btn = document.getElementById('routePickerBtn');
+    const menu = document.getElementById('routePickerMenu');
+    if (!wrap || !btn || !menu) return;
+    wrap.classList.remove('hidden');
+    this.pickerReady = true;
+
+    const toggle = () => {
+      menu.classList.toggle('hidden');
+      btn.setAttribute('aria-expanded', menu.classList.contains('hidden') ? 'false' : 'true');
+    };
+    btn.addEventListener('click', e => { e.stopPropagation(); toggle(); });
+    document.addEventListener('click', e => {
+      if (!wrap.contains(e.target)) { menu.classList.add('hidden'); btn.setAttribute('aria-expanded', 'false'); }
+    });
+    document.addEventListener('routefilter', e => this.renderRoutePicker(e.detail));
+  }
+
+  /** Re-render the dropdown items and button label for the current filter. */
+  renderRoutePicker(active) {
+    const menu = document.getElementById('routePickerMenu');
+    const label = document.getElementById('routePickerLabel');
+    const dot = document.querySelector('#routePickerBtn .rp-dot');
+    if (!menu || !this.routeLines) return;
+    const codes = Object.keys(this.routeLines);
+    menu.innerHTML = '';
+    const all = document.createElement('button');
+    all.className = 'rp-item' + (!active ? ' active' : '');
+    all.innerHTML = '<span class="rp-dot" style="background:#475569"></span>' + esc(t('all_routes'));
+    all.addEventListener('click', () => this.setRouteFilter(null));
+    menu.appendChild(all);
+    codes.forEach(code => {
+      const item = document.createElement('button');
+      item.className = 'rp-item' + (active === code ? ' active' : '');
+      item.innerHTML = `<span class="rp-dot" style="background:${routeColor(code)}"></span><b>${esc(routeLabel(code))}</b>&nbsp;<span class="small muted">${esc(loopVia(code))}</span>`;
+      item.addEventListener('click', () => { this.setRouteFilter(code); });
+      menu.appendChild(item);
+    });
+    if (label) label.textContent = active ? routeLabel(active) : t('all_routes');
+    if (dot) dot.style.background = active ? routeColor(active) : '#475569';
+  }
+
+  /** Marker updates on every poll. Buses waiting together at a stop are shown as one "N buses" bubble. */
+  updateLive(state, opts) {
+    const byId = this.byId || {};
+    state.stops.forEach(s => {
+      const waiting = s.waiting > 0;
+      const style = { radius: waiting ? 8 : 6, color: '#fff', weight: 2, fillColor: waiting ? '#f59e0b' : '#334155', fillOpacity: 1 };
+      let m = this.stopMarkers[s.id];
+      if (!m) {
+        m = L.circleMarker([s.lat, s.lon], style).addTo(this.map);
+        m.on('click', () => { if (this.onStopClick) this.onStopClick(s.id); });
+        this.stopMarkers[s.id] = m;
+      } else m.setStyle(style);
+      m.bindTooltip(`${s.name}${waiting ? ' · ' + t('waiting_n', { n: s.waiting }) : ''}`);
+    });
+
+    // which buses share a stop (not live GPS, and never the user's own bus)
+    const groups = {};
+    state.buses.forEach(b => {
+      if (b.gpsLive || b.plate === opts.myPlate) return;
+      (groups[b.stopId] = groups[b.stopId] || []).push(b);
+    });
+    const inGroup = {};
+    Object.keys(groups).forEach(id => { if (groups[id].length > 1) groups[id].forEach(b => { inGroup[b.plate] = true; }); });
+
+    const seen = {};
+    state.buses.forEach(b => {
+      const prevStop = this.lastStop[b.plate];
+      this.lastStop[b.plate] = b.stopId;
+      if (inGroup[b.plate]) {                       // shown inside the group bubble instead
+        if (this.busMarkers[b.plate]) { this.map.removeLayer(this.busMarkers[b.plate]); delete this.busMarkers[b.plate]; }
+        return;
+      }
+      seen[b.plate] = true;
+      const dim = this.filter && b.route !== this.filter ? 'dimmed' : '';
+      const cls = ['bus-marker', dim, b.status !== 'ACTIVE' ? 'off' : b.full ? 'full' : '', b.gpsLive ? 'live' : '', opts.myPlate === b.plate ? 'mine' : ''].join(' ');
+      const html = `<span class="${cls}" style="background:${routeColor(b.route)}">${esc(b.route)} · ${esc(b.plate)}</span>`;
+      let m = this.busMarkers[b.plate];
+      const moved = prevStop && prevStop !== b.stopId && !b.gpsLive;
+      if (!m) {
+        const from = moved && byId[prevStop] ? [byId[prevStop].lat, byId[prevStop].lon] : [b.lat, b.lon];
+        m = L.marker(from, { icon: L.divIcon({ html, className: '', iconSize: null }), zIndexOffset: 1000 }).addTo(this.map);
+        m._html = html;
+        m.on('click', () => this.setRouteFilter(this.filter === m._route ? null : m._route));
+        this.busMarkers[b.plate] = m;
+      } else if (m._html !== html) {
+        m.setIcon(L.divIcon({ html, className: '', iconSize: null }));
+        m._html = html;
+      }
+      m._route = b.route;
+      if (moved) this.animate(m, roadPoints(prevStop, b.stopId, byId), [b.lat, b.lon]);
+      else if (!m._anim) m.setLatLng([b.lat, b.lon]);
+      m.bindTooltip(`${b.plate} · ${routeLabel(b.route)} · ${b.status === 'ACTIVE'
+        ? t('bus_tip_on', { onboard: b.onboard, free: b.free }) : t('out_of_service_lc')} · ${t('at')} ${b.stopName}`);
+    });
+    Object.keys(this.busMarkers).forEach(p => { if (!seen[p]) { this.map.removeLayer(this.busMarkers[p]); delete this.busMarkers[p]; } });
+
+    // one bubble per stop with several buses
+    const seenGroup = {};
+    Object.keys(groups).forEach(id => {
+      const list = groups[id];
+      const stop = byId[id];
+      if (list.length < 2 || !stop) return;
+      seenGroup[id] = true;
+      const dim = this.filter && !list.some(b => b.route === this.filter) ? 'dimmed' : '';
+      const dots = list.map(b => `<i style="background:${routeColor(b.route)}"></i>`).join('');
+      const html = `<span class="bus-group ${dim}">${dots}<b>${esc(t('buses_n', { n: list.length }))}</b></span>`;
+      let g = this.groupMarkers[id];
+      if (!g) {
+        g = L.marker([stop.lat, stop.lon], { icon: L.divIcon({ html, className: '', iconSize: null }), zIndexOffset: 900 }).addTo(this.map);
+        g._html = html;
+        this.groupMarkers[id] = g;
+      } else if (g._html !== html) {
+        g.setIcon(L.divIcon({ html, className: '', iconSize: null }));
+        g._html = html;
+      }
+      g.bindPopup(`<b>${esc(stop.name)}</b><br>` + list.map(b => `${routeBadge(b.route)} <b>${esc(b.plate)}</b> · ${b.status === 'ACTIVE'
+        ? esc(t('bus_tip_on', { onboard: b.onboard, free: b.free })) : esc(t('out_of_service_lc'))}`).join('<br>'));
+    });
+    Object.keys(this.groupMarkers).forEach(id => { if (!seenGroup[id]) { this.map.removeLayer(this.groupMarkers[id]); delete this.groupMarkers[id]; } });
+  }
+
+  /** Moves a marker smoothly along a list of [lat,lon] points (the real road) in about 2 seconds. */
+  animate(marker, pts, end) {
+    if (!pts || pts.length < 2) { marker.setLatLng(end); return; }
+    if (marker._anim) cancelAnimationFrame(marker._anim);
+    const lens = [0];
+    for (let i = 1; i < pts.length; i++) lens.push(lens[i - 1] + metresBetween(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+    const total = lens[lens.length - 1] || 1;
+    const start = performance.now();
+    const step = now => {
+      const f = Math.min(1, (now - start) / 2000);
+      const eased = f < .5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+      const d = eased * total;
+      let i = 1;
+      while (i < lens.length - 1 && lens[i] < d) i++;
+      const segF = (d - lens[i - 1]) / ((lens[i] - lens[i - 1]) || 1);
+      marker.setLatLng([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * segF, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * segF]);
+      if (f < 1) marker._anim = requestAnimationFrame(step);
+      else { marker._anim = null; marker.setLatLng(end); }
+    };
+    marker._anim = requestAnimationFrame(step);
+  }
+
+  /** Highlight a path (array of stop IDs) in the given colour, following real road shapes. */
+  showRoute(stopIds, color) {
+    const key = (stopIds || []).join(',') + color;
+    if (key === this.highlightKey) return;
+    this.highlightKey = key;
+    if (this.highlight) { this.map.removeLayer(this.highlight); this.highlight = null; }
+    if (!stopIds || stopIds.length < 2 || !this.byId) { if (this.campus) this.map.fitBounds(this.campus, this.fitOpts()); return; }
+    let pts = [];
+    for (let i = 0; i + 1 < stopIds.length; i++) {
+      const leg = roadPoints(stopIds[i], stopIds[i + 1], this.byId);
+      if (pts.length && leg.length && leg[0][0] === pts[pts.length - 1][0] && leg[0][1] === pts[pts.length - 1][1]) leg.shift();
+      pts = pts.concat(leg);
+    }
+    if (pts.length < 2) return;
+    this.highlight = L.polyline(pts, { color: color || '#2563eb', weight: 8, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(this.map);
+    this.map.fitBounds(this.highlight.getBounds(), this.fitOpts());
+  }
+}

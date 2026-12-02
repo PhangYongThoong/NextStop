@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#eef2f7">
+  <title>NextStop</title>
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- ================= Login / sign-up ================= -->
+<div id="loginView" class="login">
+  <div class="row" style="position:fixed;top:calc(14px + env(safe-area-inset-top));right:14px;z-index:5;gap:8px">
+    <button class="icon-btn lang-btn" data-lang-btn>BM</button>
+    <button class="icon-btn" data-theme-btn data-i18n-aria="theme">🌙</button>
+  </div>
+  <div class="login-hero">
+    <img class="logo" src="/icons/icon-192.png" alt="">
+    <h1>NextStop</h1>
+    <p data-i18n="tagline">Your campus shuttle, on demand.</p>
+  </div>
+  <div class="login-sheet">
+    <form id="loginForm" autocomplete="on">
+      <h2 data-i18n="login_title">Log in</h2>
+      <div class="role-switch" role="radiogroup" data-i18n-aria="login_as">
+        <button type="button" role="radio" data-role="PASSENGER" class="on" aria-checked="true">🧑‍🎓 <span data-i18n="role_PASSENGER">Passenger</span></button>
+        <button type="button" role="radio" data-role="DRIVER" aria-checked="false">🚌 <span data-i18n="role_DRIVER">Driver</span></button>
+      </div>
+      <label for="loginId" data-i18n="user_id">User ID</label>
+      <input id="loginId" autocomplete="username" autocapitalize="characters" required>
+      <label for="loginPw" data-i18n="password">Password</label>
+      <input id="loginPw" type="password" autocomplete="current-password" required>
+      <button class="btn-block btn-xl" style="margin-top:16px" type="submit" data-i18n="login_btn">Log in</button>
+      <button type="button" class="demo-fill" id="demoFill"></button>
+      <div class="row" style="justify-content:center;margin-top:8px" id="signupRow">
+        <span class="muted small" data-i18n="new_passenger">New passenger?</span>
+        <button type="button" class="linkish" id="toSignup" data-i18n="create_account">Create an account</button>
+      </div>
+      <div class="row" style="justify-content:center" id="forgotRow">
+        <button type="button" class="linkish small" id="toReset" data-i18n="forgot_pw">Forgot password?</button>
+      </div>
+    </form>
+    <form id="resetForm" class="hidden">
+      <h2 data-i18n="reset_title">Reset your password</h2>
+      <div class="muted small" style="margin-top:4px" data-i18n="reset_desc">Use the recovery code you saved when you signed up.</div>
+      <label for="rsId" data-i18n="user_id">User ID</label>
+      <input id="rsId" required autocapitalize="characters" autocomplete="username">
+      <label for="rsCode" data-i18n="recovery_code">Recovery code</label>
+      <input id="rsCode" required autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX" style="font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.06em">
+      <label for="rsPw" data-i18n="new_pw">New password (4+ characters)</label>
+      <input id="rsPw" type="password" required autocomplete="new-password">
+      <button class="btn-block btn-xl btn-primary" style="margin-top:16px" type="submit" data-i18n="reset_btn">Reset password</button>
+      <div class="muted small center" style="margin-top:10px" data-i18n="reset_no_code">Lost your code as well? Please create a new passenger account.</div>
+      <div class="row" style="justify-content:center;margin-top:4px">
+        <button type="button" class="linkish" id="resetBack" data-i18n="back_login">Back to log in</button>
+      </div>
+    </form>
+    <form id="signupForm" class="hidden">
+      <h2 data-i18n="signup_title">Create a passenger account</h2>
+      <label for="suId" data-i18n="user_id">User ID</label>
+      <input id="suId" required autocapitalize="characters" data-i18n-ph="ph_id_example">
+      <label for="suName" data-i18n="full_name">Full name</label>
+      <input id="suName" required autocomplete="name">
+      <label for="suMatric" data-i18n="matric">Matric / staff number</label>
+      <input id="suMatric" required data-i18n-ph="ph_matric">
+      <label for="suPw" data-i18n="pw_rule">Password (4+ characters)</label>
+      <input id="suPw" type="password" required autocomplete="new-password">
+      <button class="btn-block btn-xl btn-primary" style="margin-top:16px" type="submit" data-i18n="signup_btn">Sign up</button>
+      <div class="row" style="justify-content:center;margin-top:8px">
+        <button type="button" class="linkish" id="toLogin" data-i18n="back_login">Back to log in</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ================= Main app ================= -->
+<div id="appView" class="hidden">
+  <div id="mapWrap"><div id="map"></div></div>
+
+  <header class="topbar">
+    <div class="who"><div class="avatar" id="avatar"></div><div><b id="whoName"></b><span id="whoRole"></span></div></div>
+    <div class="spacer"></div>
+    <button class="icon-btn lang-btn" data-lang-btn>BM</button>
+    <button class="icon-btn" data-theme-btn data-i18n-aria="theme">🌙</button>
+    <button class="icon-btn" id="logoutBtn" data-i18n-aria="logout"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button>
+  </header>
+
+  <!-- mini route selector (top right, over the map) -->
+  <div id="routePicker" class="hidden">
+    <button id="routePickerBtn" aria-haspopup="listbox" aria-expanded="false">
+      <span class="rp-dot"></span><span id="routePickerLabel" data-i18n="all_routes">All routes</span>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <div id="routePickerMenu" role="listbox" class="hidden"></div>
+  </div>
+
+  <!-- bottom sheet over the map (left panel on a laptop) -->
+  <section class="sheet" id="sheet">
+    <button class="grab" id="grab" aria-label="Expand or collapse panel"></button>
+    <div class="sheet-body">
+
+      <!-- Passenger: Ride -->
+      <div id="panel-ride" class="hidden stack">
+        <div id="rideBanners" class="stack"></div>
+        <div id="ticketArea"></div>
+        <div id="bookArea" class="stack">
+          <div class="stop-fields">
+            <button class="stop-field" id="pickupBtn" type="button"><span class="pin"></span>
+              <span><small data-i18n="pickup">Pickup</small><b id="pickupName">…</b></span></button>
+            <button class="stop-field" id="dropoffBtn" type="button"><span class="pin sq"></span>
+              <span><small data-i18n="dropoff">Drop-off</small><b id="dropoffName">…</b></span></button>
+            <button class="swap-btn" id="swapBtn" type="button" data-i18n-aria="swap">⇅</button>
+          </div>
+          <div id="routeHint"></div>
+          <div class="book-row">
+            <button class="square-btn" id="nearBtn" type="button" data-i18n-aria="near_me">📍<small data-i18n="near_short">Near me</small></button>
+            <button class="square-btn" id="compareBtn" type="button" data-i18n-aria="compare_btn">⚖️<small data-i18n="compare_short">Compare</small></button>
+            <button class="btn-xl" id="bookBtn" data-i18n="book_shuttle">Book shuttle</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Driver: Drive -->
+      <div id="panel-drive" class="hidden stack">
+        <div id="driveBanners" class="stack"></div>
+        <!-- 1. Next stop: one glance while driving -->
+        <div class="next-card" id="nextCard">
+          <div class="row"><div class="tiny" data-i18n="next_stop_label">Next stop</div><div class="spacer"></div>
+            <button class="voice-btn" id="voiceBtn" type="button" aria-pressed="false" data-i18n-aria="voice_title">🔇</button></div>
+          <div class="next-name" id="nextName">…</div>
+          <div class="next-meta" id="nextMeta"></div>
+          <div class="next-via hidden" id="nextVia"></div>
+          <div class="advice hidden" id="shortcutAdvice">
+            <div class="advice-title" id="adviceTitle"></div>
+            <div class="small" id="adviceText"></div>
+            <div class="row" style="gap:8px;margin-top:10px">
+              <button class="btn-sm btn-primary" id="takeShortcutBtn" data-i18n="take_shortcut">Take shortcut</button>
+              <button class="btn-sm btn-soft" id="stayRouteBtn" data-i18n="stay_route">Stay on route</button>
+            </div>
+          </div>
+          <div class="next-people" id="nextPeople"></div>
+          <button class="btn-block btn-xl btn-green" id="nextBtn" data-i18n="next_btn">Drive to next required stop</button>
+          <div class="muted small center hidden" id="nextHint"></div>
+        </div>
+        <!-- 2. Boarded at this stop: mark a no-show -->
+        <div class="card here-card hidden" id="hereCard">
+          <h3 id="hereTitle"></h3>
+          <div class="muted small" data-i18n="noshow_desc">Everyone waiting boards automatically. Tap No-show for anyone who was not here.</div>
+          <div id="hereList"></div>
+        </div>
+        <div class="row toggle-row">
+          <div><h3 data-i18n="live_gps">Live GPS</h3><div class="muted small" id="gpsStatus" data-i18n="gps_off">Off. Turn on to show your bus moving on the map.</div></div>
+          <div class="spacer"></div>
+          <label class="switch" style="margin:0"><input type="checkbox" id="gpsSwitch"><span></span></label>
+        </div>
+        <div id="busHead"></div>
+        <div class="card cam-card">
+          <div class="row"><div><h3 data-i18n="cam_title">AI passenger camera</h3>
+            <div class="muted small" data-i18n="cam_desc">Your phone's camera counts the people on the bus.</div></div></div>
+          <div class="cam-view hidden" id="camView"><video id="camVideo" playsinline muted></video><canvas id="camCanvas"></canvas></div>
+          <div class="cam-status" id="camStatus"></div>
+          <div class="row wrap" style="gap:8px">
+            <button class="btn-sm btn-primary" id="camBtn" data-i18n="cam_start">Start camera</button>
+            <label class="btn btn-sm btn-soft" style="margin:0;color:var(--text)"><span data-i18n="cam_photo">Test with a photo</span>
+              <input type="file" id="camPhoto" accept="image/*" hidden></label>
+          </div>
+        </div>
+        <button class="btn-block btn-soft" id="shiftBtn"></button>
+        <details class="fold"><summary><span data-i18n="stop_queue">Stop queue</span> <span class="muted" id="queueCount"></span></summary>
+          <div id="queueList"></div></details>
+        <details class="fold"><summary data-i18n="trip_log">Trip log</summary><div id="tripLog" class="log"></div></details>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ===== full pages ===== -->
+  <section class="page hidden" id="page-schedule"><div class="page-inner">
+    <h1 data-i18n="schedule">Schedule</h1>
+    <div id="schedBanners" class="stack"></div>
+    <div class="card small">
+      <div class="tiny" style="margin-bottom:6px" data-i18n="notes">How the loop works</div>
+      <div>• <span data-i18n="note1">Buses circulate continuously in both directions, 7:30 AM – 10:00 PM. There is no timetable: buses stop only where someone is waiting or getting off.</span></div>
+      <div>• <span data-i18n="note2">No service on weekends (Saturday &amp; Sunday).</span></div>
+      <div>• <span data-i18n-html="note3_html">No service during Friday prayer, <b>12:30 PM – 2:30 PM</b>.</span></div>
+    </div>
+    <div class="route-tabs" id="routeTabs"></div>
+    <div class="card" id="routeCard"></div>
+  </div></section>
+
+  <section class="page hidden" id="page-ai"><div class="page-inner">
+    <h1 data-i18n="assistant">Assistant</h1>
+    <div class="chat" id="chatLog">
+      <div class="msg bot" data-i18n="ai_hello">Hi! I'm the NextStop AI Assistant.</div>
+    </div>
+    <div class="suggest" id="suggest">
+      <button data-i18n="sug1">How do I get to KK8 from UM Central?</button>
+      <button data-i18n="sug2">Which stop is better, KK12 or PASUM?</button>
+      <button data-i18n="sug3">Where is my bus?</button>
+    </div>
+    <div style="height:70px"></div>
+  </div>
+  <form class="chat-input" id="chatForm">
+    <input id="chatText" data-i18n-ph="ask_ph" autocomplete="off">
+    <button id="chatSend" class="btn-primary" type="submit" data-i18n="send">Send</button>
+  </form></section>
+
+  <section class="page hidden" id="page-trips"><div class="page-inner">
+    <h1 data-i18n="my_trips">My trips</h1>
+    <div class="card" id="tripList"></div>
+    <div class="card stack">
+      <h3 data-i18n="recovery_code">Recovery code</h3>
+      <div class="muted small" data-i18n="recovery_card_desc">If you forget your password, this code lets you set a new one. Making a new code stops the old one from working.</div>
+      <button class="btn-sm btn-soft" id="newCodeBtn" data-i18n="new_code_btn">Create a new recovery code</button>
+    </div>
+  </div></section>
+
+  <section class="page hidden" id="page-dispatch"><div class="page-inner">
+    <div class="page-head"><h1 data-i18n="dispatch">Dispatch</h1><div class="spacer"></div><button class="btn-sm btn-primary" id="addBusBtn" data-i18n="add_bus">＋ Add bus</button></div>
+    <div id="liveBanners" class="stack"></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="card stack" id="waitCard"></div>
+    <div class="muted small" data-i18n="fleet_note">Every driver can add buses. You can only end the shift of, or remove, your own bus.</div>
+    <div id="fleetList" class="stack"></div>
+    <div class="card"><div class="tiny" style="margin-bottom:4px" data-i18n="waiting_pax">Waiting passengers</div><div id="waiting"></div></div>
+    <div class="card stack">
+      <h2 data-i18n="insights">Insights</h2>
+      <div id="charts" class="charts"></div>
+    </div>
+    <div class="card stack">
+      <div class="row"><h2 data-i18n="advisor">AI Dispatch Advisor</h2><div class="spacer"></div><button class="btn-sm btn-primary" id="askAdvisor" data-i18n="ask3">Ask for 3 actions</button></div>
+      <div id="advisorText" class="muted" style="white-space:pre-wrap" data-i18n="advisor_desc">The advisor reads the live fleet, the routes and the report, then suggests three dispatch actions.</div>
+    </div>
+    <div class="card stack">
+      <div class="row"><h2 data-i18n="report_eff">Route efficiency report</h2><div class="spacer"></div><button class="btn-sm" id="saveReport" data-i18n="gen_save">Generate &amp; save</button></div>
+      <pre id="reportText" class="report"></pre>
+    </div>
+    <details class="fold card">
+      <summary data-i18n="activity">Activity</summary>
+      <div id="activity" class="log" style="margin-top:8px"></div>
+    </details>
+    <details class="fold card" id="demoSettings">
+      <summary data-i18n="demo_settings">⚙️ Demo settings (for testing and the video)</summary>
+      <div class="stack" style="margin-top:10px">
+        <div class="row"><div><h3 data-i18n="demo_mode">Demo mode</h3><div class="muted small" data-i18n="demo_desc">Allow bookings outside service hours, for testing and videos.</div></div>
+          <div class="spacer"></div><label class="switch" style="margin:0"><input type="checkbox" id="demoSwitch"><span></span></label></div>
+        <div class="row"><div><h3 data-i18n="sim_mode">Simulation</h3><div class="muted small" data-i18n="sim_desc">Buses drive their routes by themselves and simulated riders book trips.</div></div>
+          <div class="spacer"></div><label class="switch" style="margin:0"><input type="checkbox" id="simSwitch"><span></span></label></div>
+        <div class="row"><div><h3 data-i18n="shortcut_mode">Shortcuts</h3><div class="muted small" data-i18n="shortcut_desc">When the stops in between have nobody waiting and nobody getting off, take the shortest road.</div></div>
+          <div class="spacer"></div><label class="switch" style="margin:0"><input type="checkbox" id="shortcutSwitch"><span></span></label></div>
+      </div>
+    </details>
+  </div></section>
+
+  <nav class="tabbar" id="tabbar"></nav>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/i18n.js"></script>
+<script src="/common.js"></script>
+<script src="/camera.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+config.txt
+out/
+cert/
+*.class
+target/
+nbproject/private/
+geomlog.txt
+tools/out/
+data/sessions.txt
+*.zip

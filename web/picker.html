@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NextStop - stop coordinate picker</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<style>
+  body{margin:0;font-family:sans-serif;background:#1B2A41;color:#F5F2EC}
+  #map{position:absolute;inset:0}
+  #panel{position:absolute;top:10px;left:10px;z-index:1000;background:#24344D;border-radius:12px;
+         padding:12px;width:320px;max-height:80vh;overflow:auto;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+  h1{font-size:1rem;margin:0 0 6px}
+  .hint{color:#9FB0C7;font-size:.8rem;margin:4px 0 8px}
+  .stop{padding:6px 8px;border-radius:8px;margin:4px 0;background:#1B2A41;font-size:.85rem;cursor:pointer}
+  .stop:hover{background:#2f4360}
+  .stop b{color:#F0E6DC}
+  textarea{width:100%;box-sizing:border-box;height:180px;background:#1B2A41;color:#F5F2EC;
+           border:0;border-radius:8px;padding:8px;font-family:monospace;font-size:.78rem;margin-top:8px}
+  button{width:100%;padding:10px;border:0;border-radius:10px;background:#F0E6DC;color:#1B2A41;font-weight:bold;cursor:pointer;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>&#128205; Stop coordinate picker</h1>
+  <p class="hint">Click the map to place the pin exactly on a bus stop.
+     Then tap a stop below to store the coordinates. Copy the result into <b>seed/stops.txt</b> (and data/stops.txt) and restart.</p>
+  <div id="stops"></div>
+  <button id="copy">Copy all stops.txt lines</button>
+  <textarea id="out" readonly></textarea>
+</div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script>
+const map = L.map('map').setView([3.1215, 101.6550], 15);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+
+let stops = [];        // {id, name, lat, lon}
+let selected = null;   // stop currently being placed
+let pin = null;
+
+fetch('/api/state').then(r => r.json()).then(st => {
+  stops = st.stops.map(s => ({ id: s.id, name: s.name, lat: s.lat, lon: s.lon }));
+  render();
+});
+
+map.on('click', e => {
+  if (!selected) { alert('Tap a stop in the panel first, then click its exact location on the map.'); return; }
+  selected.lat = e.latlng.lat.toFixed(6);
+  selected.lon = e.latlng.lng.toFixed(6);
+  if (pin) map.removeLayer(pin);
+  pin = L.marker(e.latlng).addTo(map);
+  render();
+  selected = null;
+});
+
+function render() {
+  document.getElementById('stops').innerHTML = stops.map((s, i) =>
+    `<div class="stop" data-i="${i}"><b>${s.id}</b> ${s.name}<br>
+     <span style="color:#9FB0C7">${s.lat}, ${s.lon}</span></div>`).join('');
+  document.querySelectorAll('.stop').forEach(el => el.onclick = () => {
+    selected = stops[+el.dataset.i];
+    const s = selected;
+    map.setView([s.lat, s.lon], Math.max(map.getZoom(), 17));
+  });
+  document.getElementById('out').value =
+    stops.map(s => `${s.id}|${s.name}|${s.lat}|${s.lon}`).join('\n');
+}
+
+document.getElementById('copy').onclick = () => {
+  const out = document.getElementById('out');
+  out.select();
+  navigator.clipboard.writeText(out.value).catch(() => document.execCommand('copy'));
+};
+</script>
+</body>
+</html>

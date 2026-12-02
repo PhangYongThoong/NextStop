@@ -1,0 +1,8 @@
+@echo off
+rem NextStop - compile and show the start menu (GUI / text menu / web server)
+cd /d "%~dp0"
+if not exist out mkdir out
+javac --release 17 -d out src\smarttransit\*.java
+if errorlevel 1 ( echo Compile failed. Is JDK 17 or later installed? & pause & exit /b 1 )
+java -cp out smarttransit.Main
+pause

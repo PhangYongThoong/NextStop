@@ -130,7 +130,7 @@ public class DriverPanel extends DashboardPanel {
                 // Try to wire map popup into driver shortcut advisory
                 // Shortcut advisory: Google-Maps-style popup (Member 2) when a shortcut saves km.
                 if (system.shortcutOffer(system.findBus(plate)) != null) {
-                    boolean taken = ShortcutMapBridge.show(this, system.findBus(plate), system);
+                    //boolean taken = ShortcutMapBridge.show(this, system.findBus(plate), system);
                     boolean taken = ShortcutMapBridge.show(frame, system.findBus(plate), system);
                     system.answerShortcut((DriverUser) user, taken);
                 }

@@ -197,9 +197,10 @@ function serviceBanners(service) {
     Maps "fromId|toId" to a list of [lat,lon] points, stored for BOTH directions
     because one-way streets can differ. Empty = straight lines. */
 let ROAD_GEOMETRY = {};
+console.log('[NextStop] common.js v3 - geometry fetch cache-busted');
 let ROAD_GEOMETRY_READY = fetch('road-geometry.json?v=' + Date.now())
-  .then(r => r.ok ? r.json() : {})
-  .then(g => { ROAD_GEOMETRY = g; })
+  .then(r => { console.log('[NextStop] geometry HTTP', r.status, r.url); return r.json(); })
+  .then(g => { ROAD_GEOMETRY = g; console.log('[NextStop] geometry keys:', Object.keys(g).length, 'S13|S12 pts:', (g['S13|S12']||[]).length); })
   .catch(() => {});
 
 /** Road network from the server (stop -> [neighbour, km]), used when two loop stops have no direct road. */

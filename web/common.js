@@ -500,6 +500,12 @@ class LiveMap {
 
   /** Highlight a path (array of stop IDs) in the given colour, following real road shapes. */
   showRoute(stopIds, color) {
+    // wait for the road geometry too, or early calls draw straight fallbacks
+    // and highlightKey would then cache the wrong straight line forever
+    ROAD_GEOMETRY_READY.then(() => this.drawHighlight(stopIds, color));
+  }
+
+  drawHighlight(stopIds, color) {
     const key = (stopIds || []).join(',') + color;
     if (key === this.highlightKey) return;
     this.highlightKey = key;

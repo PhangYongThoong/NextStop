@@ -197,7 +197,7 @@ function serviceBanners(service) {
     Maps "fromId|toId" to a list of [lat,lon] points, stored for BOTH directions
     because one-way streets can differ. Empty = straight lines. */
 let ROAD_GEOMETRY = {};
-let ROAD_GEOMETRY_READY = fetch('road-geometry.json')
+let ROAD_GEOMETRY_READY = fetch('road-geometry.json?v=' + Date.now())
   .then(r => r.ok ? r.json() : {})
   .then(g => { ROAD_GEOMETRY = g; })
   .catch(() => {});

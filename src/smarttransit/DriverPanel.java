@@ -117,7 +117,7 @@ public class DriverPanel extends DashboardPanel {
         next.setFont(Theme.TITLE);
         next.addActionListener(e -> {
             try {
-                Route[] offer = system.shortcutOffer(system.findBus(plate));   // shortcut advisory
+                /*Route[] offer = system.shortcutOffer(system.findBus(plate));   // shortcut advisory
                 if (offer != null) {
                     int answer = javax.swing.JOptionPane.showConfirmDialog(this, String.format(
                             "Shortcut available: %.1f km by the shortest road instead of %.1f km on the route.%n"
@@ -125,7 +125,16 @@ public class DriverPanel extends DashboardPanel {
                             offer[1].getTotalKm(), offer[0].getTotalKm(), offer[0].getStopsPassed()),
                             "Shortcut advisory", javax.swing.JOptionPane.YES_NO_OPTION);
                     system.answerShortcut((DriverUser) user, answer == javax.swing.JOptionPane.YES_OPTION);
+                }*/
+
+                // Try to wire map popup into driver shortcut advisory
+                // Shortcut advisory: Google-Maps-style popup (Member 2) when a shortcut saves km.
+                if (system.shortcutOffer(system.findBus(plate)) != null) {
+                    boolean taken = ShortcutMapBridge.show(this, system.findBus(plate), system);
+                    system.answerShortcut((DriverUser) user, taken);
                 }
+
+                
                 Theme.showInfo(this, "Next stop", system.driveToNextStop(plate));
             } catch (InvalidInputException ex) {
                 Theme.showError(this, ex);

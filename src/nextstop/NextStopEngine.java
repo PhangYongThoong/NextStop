@@ -320,4 +320,54 @@ public class NextStopEngine {
         }
         return filled;
     }
+
+    // =====================================================================
+    // 6. SHORTCUT ADVISORY (text advisory for the driver)
+    // =====================================================================
+
+    /**
+     * Text-based shortcut advisory for teaching the driver, as shown in a
+     * dialog by the GUI or printed in the console.
+     *
+     * Looks ahead from the bus's current position: if the next stop(s) are
+     * all empty (zero waiting AND zero alighting) but a later stop needs
+     * service, the driver is offered a "shortcut" straight to that required
+     * stop, bypassing the empty ones in between.
+     *
+     * Returns the advisory message (empty string "" when there is nothing to
+     * skip, so the GUI can simply not show a dialog).
+     */
+    public String getShortcutAdvisory(LoopBus bus, BusStop[] stops, int stopCount) {
+        if (bus == null || stops == null || stopCount <= 0) {
+            return "";
+        }
+        int idx = indexOfStop(bus.getCurrentStopId(), stops, stopCount);
+        if (idx < 0) {
+            return "";
+        }
+
+        boolean counter = isCounterClockwise(bus);
+        int skippedCount = 0;
+        double savedMinutes = 0.0;
+
+        // Walk forward past consecutive empty stops.
+        for (int step = 0; step < stopCount; step++) {
+            idx = stepForward(idx, counter, stopCount);
+            BusStop st = stops[idx];
+            boolean empty = st.getWaitingCount() == 0 && st.getAlightingCount() == 0;
+            if (!empty) {
+                // First stop that needs service reached.
+                if (skippedCount == 0) {
+                    return ""; // next stop already needs service: no shortcut
+                }
+                return "Shortcut available: skip " + skippedCount
+                     + " empty stop(s) ahead and go straight to " + st.getStopName()
+                     + ". Nobody is waiting or getting off at the missed stop(s)."
+                     + " Time saved: about " + round1(savedMinutes) + " min.";
+            }
+            skippedCount++;
+            savedMinutes += segmentMinutes(st.getDistanceFromPrevKm());
+        }
+        return ""; // every stop is empty: nothing to serve anywhere
+    }
 }

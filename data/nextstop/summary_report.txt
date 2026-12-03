@@ -30,10 +30,10 @@ BUSES (2):
   BUS01 (WVA1234) CLOCKWISE at S01 [0/40]
   BUS02 (WVB5678) COUNTER-CLOCKWISE at S01 [0/40]
 
-TRIP REQUESTS (4):
-  Waiting  : 2
+TRIP REQUESTS (6):
+  Waiting  : 3
   Onboard  : 0
-  Completed: 2
+  Completed: 3
 
 MOST WAITING (top 5):
   1. S01 - UM Central (waiting: 7)

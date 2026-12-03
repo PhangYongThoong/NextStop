@@ -48,18 +48,18 @@ public class DataStorageManager {
         return true;
     }
 
-    public TripRequest addRequest(String studentMatric, String pickupStopId, String dropoffStopId) throws NextStopException {
+    public TripRequest addRequest(String studentMatric, String pickupStopId, String dropoffStopId) throws InvalidStopSelectionException, DataFileException {
         if (findStopById(pickupStopId) == null) {
-            throw new NextStopException("Unknown pickup stop: " + pickupStopId);
+            throw new InvalidStopSelectionException("Unknown pickup stop: " + pickupStopId);
         }
         if (findStopById(dropoffStopId) == null) {
-            throw new NextStopException("Unknown dropoff stop: " + dropoffStopId);
+            throw new InvalidStopSelectionException("Unknown dropoff stop: " + dropoffStopId);
         }
         if (pickupStopId.equals(dropoffStopId)) {
-            throw new NextStopException("Pickup and dropoff stops must be different.");
+            throw new InvalidStopSelectionException("Pickup and dropoff stops must be different.");
         }
         if (requestCount >= requests.length) {
-            throw new NextStopException("Request storage is full.");
+            throw new DataFileException("Request storage is full.");
         }
         String requestId = String.format("TR%03d", nextRequestNumber);
         nextRequestNumber++;
@@ -173,36 +173,36 @@ public class DataStorageManager {
 
     // ---------- UPDATE ----------
 
-    public void updateStopWaitingCount(String stopId, int newCount) throws NextStopException {
+    public void updateStopWaitingCount(String stopId, int newCount) throws InvalidStopSelectionException {
         BusStop stop = findStopById(stopId);
         if (stop == null) {
-            throw new NextStopException("Unknown stop: " + stopId);
+            throw new InvalidStopSelectionException("Unknown stop: " + stopId);
         }
         stop.setWaitingCount(newCount);
     }
 
-    public boolean assignBusToRequest(String requestId, String busId) throws NextStopException {
+    public void assignBusToRequest(String requestId, String busId)
+            throws InvalidStopSelectionException, BusFullException {
         TripRequest request = findRequestById(requestId);
         if (request == null) {
-            throw new NextStopException("Unknown request: " + requestId);
+            throw new InvalidStopSelectionException("Unknown request: " + requestId);
         }
         LoopBus bus = findBusById(busId);
         if (bus == null) {
-            throw new NextStopException("Unknown bus: " + busId);
+            throw new InvalidStopSelectionException("Unknown bus: " + busId);
         }
         if (!bus.hasSpace()) {
-            return false; // bus full
+            throw new BusFullException("Bus " + busId + " has no seats left."); // spec: throw when 0 seats left
         }
         request.setAssignedBusId(busId);
         request.setStatus(TripRequest.STATUS_ONBOARD);
         bus.setPassengersOnBoard(bus.getPassengersOnBoard() + 1);
-        return true;
     }
 
-    public void completeRequest(String requestId) throws NextStopException {
+    public void completeRequest(String requestId) throws InvalidStopSelectionException {
         TripRequest request = findRequestById(requestId);
         if (request == null) {
-            throw new NextStopException("Unknown request: " + requestId);
+            throw new InvalidStopSelectionException("Unknown request: " + requestId);
         }
         request.setStatus(TripRequest.STATUS_COMPLETED);
         BusStop dropoff = findStopById(request.getDropoffStopId());

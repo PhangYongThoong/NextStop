@@ -6,7 +6,7 @@ S05|Academy of Islamic Studies (API)|0.8|0|0
 S06|KK11|0.5|0|0
 S07|KK5|0.6|0|0
 S08|KK12|0.4|0|0
-S09|PASUM|0.9|0|2
+S09|PASUM|0.9|0|3
 S10|KTM Angkasapuri Station|1.4|0|0
 S11|Pantai Permai|1.2|0|0
 S12|Bangsar South|1.1|0|0

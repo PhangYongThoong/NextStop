@@ -12,6 +12,7 @@ public class SmokeTest {
             TripRequest r1 = storage.addRequest("U2100001", "S01", "S09");
             storage.addRequest("U2100002", "S03", "S14");
             storage.assignBusToRequest(r1.getRequestId(), "BUS01");
+            try { storage.assignBusToRequest("TR999", "BUS01"); } catch (InvalidStopSelectionException | BusFullException e) { System.out.println("Validation OK: " + e.getMessage()); }
             storage.completeRequest(r1.getRequestId());
             storage.updateStopWaitingCount("S01", 7);
 

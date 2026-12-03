@@ -52,7 +52,7 @@ public class NextStopApp {
                 } else {
                     System.out.println("Please choose 1-6.");
                 }
-            } catch (NextStopException e) {
+            } catch (InvalidStopSelectionException | BusFullException | DataFileException e) {
                 System.out.println("Error: " + e.getMessage());
             } catch (Exception e) {
                 System.out.println("Unexpected error: " + e.getMessage());
@@ -88,7 +88,7 @@ public class NextStopApp {
         }
     }
 
-    private void addTripRequest() throws NextStopException {
+    private void addTripRequest() throws InvalidStopSelectionException, BusFullException, DataFileException {
         input.nextLine(); // clear leftover newline from the menu number
         System.out.print("Your matric number: ");
         String matric = input.nextLine().trim();

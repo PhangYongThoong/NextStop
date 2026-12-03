@@ -96,6 +96,32 @@ public class RoadNetwork {
         return nodeCount++;
     }
 
+    /**
+     * Adds one road segment between two stops (used when another package
+     * builds the network in memory instead of loading roads.txt).
+     * Silently ignored if a road between the pair already exists.
+     */
+    public void addRoad(String fromId, String toId, double distanceKm) {
+        if (distanceKm <= 0) return;
+        int a = nodeIndex(fromId);
+        int b = nodeIndex(toId);
+        if (km[a][b] == 0) {
+            km[a][b] = distanceKm;
+            km[b][a] = distanceKm;
+        }
+    }
+
+    /** Adds one stop's GPS coordinate (used when coordinates come from memory). */
+    public void addStopCoordinate(String stopId, double lat, double lon) {
+        for (int i = 0; i < coordCount; i++) {
+            if (coordIds[i].equals(stopId)) return; // already known
+        }
+        coordIds[coordCount] = stopId;
+        lats[coordCount] = lat;
+        lons[coordCount] = lon;
+        coordCount++;
+    }
+
     private int indexOfNode(String id) {
         if (id == null) return -1;
         for (int i = 0; i < nodeCount; i++) {
@@ -121,6 +147,43 @@ public class RoadNetwork {
     }
 
     public boolean hasCoordinates() { return coordCount > 0; }
+
+    /**
+     * Builds a RoadNetwork from an in-memory road list (e.g. taken from
+     * another package's TransitSystem roads). roadTriples must contain
+     * "fromId|toId|km" strings; coords must contain "id|lat|lon|name|lat|lon"
+     * style lines is NOT expected - pass separate arrays instead:
+     * stopIds, lats, lons (all same length).
+     */
+    public static RoadNetwork fromMemory(String[] roadTriples, int roadCount,
+                                         String[] stopIds, double[] lats, double[] lons,
+                                         int stopCount) {
+        RoadNetwork net = new RoadNetwork();
+        try {
+            net.loadRoadsFromArray(roadTriples, roadCount);
+        } catch (Exception e) {
+            // Caller-supplied data; ignore malformed lines.
+        }
+        for (int i = 0; i < stopCount; i++) {
+            net.addStopCoordinate(stopIds[i], lats[i], lons[i]);
+        }
+        return net;
+    }
+
+    /** Loads roads from an in-memory array of "fromId|toId|km" strings. */
+    public void loadRoadsFromArray(String[] lines, int count) throws DataFileException {
+        for (int i = 0; i < count; i++) {
+            String line = lines[i];
+            if (line == null || line.trim().isEmpty()) continue;
+            String[] p = line.split("\\|");
+            if (p.length < 3) continue;
+            int a = nodeIndex(p[0]);
+            int b = nodeIndex(p[1]);
+            double d = Double.parseDouble(p[2]);
+            km[a][b] = d;
+            km[b][a] = d;
+        }
+    }
 
     public int getNodeCount() { return nodeCount; }
     public String getNodeId(int i) { return nodeIds[i]; }

@@ -1,0 +1,43 @@
+=============================================
+       NEXTSTOP SUMMARY REPORT
+=============================================
+
+STOPS (22):
+  S01 - UM Central (waiting: 7)
+  S02 - KK3 / KK4 / KK7 (waiting: 0)
+  S03 - Academy of Malay Studies (APM) (waiting: 0)
+  S04 - KK8 / KK10 (waiting: 0)
+  S05 - Academy of Islamic Studies (API) (waiting: 0)
+  S06 - KK11 (waiting: 0)
+  S07 - KK5 (waiting: 0)
+  S08 - KK12 (waiting: 0)
+  S09 - PASUM (waiting: 0)
+  S10 - KTM Angkasapuri Station (waiting: 0)
+  S11 - Pantai Permai (waiting: 0)
+  S12 - Bangsar South (waiting: 0)
+  S13 - KK1 (waiting: 0)
+  S14 - Faculty of Engineering (waiting: 0)
+  S15 - International House (waiting: 0)
+  S16 - Flat SS17 (waiting: 0)
+  S17 - SK Sri Damai (waiting: 0)
+  S18 - PJ220 Happy Mansion Apartment (waiting: 0)
+  S19 - PJ220 Happy Mansion Apartment Gate A (waiting: 0)
+  S20 - PJ233 Shell 17/22 (waiting: 0)
+  S21 - Perumahan Seksyen 16 (waiting: 0)
+  S22 - KK13 (waiting: 0)
+
+BUSES (2):
+  BUS01 (WVA1234) CLOCKWISE at S01 [0/40]
+  BUS02 (WVB5678) COUNTER-CLOCKWISE at S01 [0/40]
+
+TRIP REQUESTS (4):
+  Waiting  : 2
+  Onboard  : 0
+  Completed: 2
+
+MOST WAITING (top 5):
+  1. S01 - UM Central (waiting: 7)
+  2. S02 - KK3 / KK4 / KK7 (waiting: 0)
+  3. S03 - Academy of Malay Studies (APM) (waiting: 0)
+  4. S04 - KK8 / KK10 (waiting: 0)
+  5. S05 - Academy of Islamic Studies (API) (waiting: 0)

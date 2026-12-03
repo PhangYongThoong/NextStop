@@ -254,6 +254,34 @@ function roadPoints(fromId, toId, byId, depth) {
   return a && b ? [[a.lat, a.lon], [b.lat, b.lon]] : [];
 }
 
+/** True when the leg from->to has no saved road shape, i.e. roadPoints would draw a straight line. */
+function legNeedsGeometry(fromId, toId) {
+  return !((ROAD_GEOMETRY[fromId + '|' + toId] || ROAD_GEOMETRY[toId + '|' + fromId] || []).length > 1)
+    && ROAD_ADJ && (ROAD_ADJ[fromId] || []).some(([v]) => v === toId);
+}
+
+/** Ask OSRM for the real road shape of one leg, save it, and report success.
+    Keeps the map following streets even for legs missing from road-geometry.json. */
+async function fetchLegGeometry(fromId, toId, byId) {
+  const a = byId[fromId], b = byId[toId];
+  if (!a || !b) return false;
+  try {
+    const url = 'https://router.project-osrm.org/route/v1/driving/'
+      + a.lon + ',' + a.lat + ';' + b.lon + ',' + b.lat + '?overview=full&geometries=geojson';
+    const res = await fetch(url);
+    const j = await res.json();
+    if (!j.routes || !j.routes[0] || !j.routes[0].geometry) return false;
+    const pts = j.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+    if (pts.length < 2) return false;
+    ROAD_GEOMETRY[fromId + '|' + toId] = pts;
+    console.log('[NextStop] fetched road shape for', fromId + '|' + toId, '(' + pts.length + ' pts)');
+    return true;
+  } catch (e) {
+    console.log('[NextStop] OSRM fetch failed for', fromId + '|' + toId, e);
+    return false;
+  }
+}
+
 class LiveMap {
   constructor(el) {
     this.busMarkers = {};
@@ -512,7 +540,9 @@ class LiveMap {
     if (this.highlight) { this.map.removeLayer(this.highlight); this.highlight = null; }
     if (!stopIds || stopIds.length < 2 || !this.byId) { if (this.campus) this.map.fitBounds(this.campus, this.fitOpts()); return; }
     let pts = [];
+    const missingLegs = [];
     for (let i = 0; i + 1 < stopIds.length; i++) {
+      if (legNeedsGeometry(stopIds[i], stopIds[i + 1])) missingLegs.push([stopIds[i], stopIds[i + 1]]);
       const leg = roadPoints(stopIds[i], stopIds[i + 1], this.byId);
       if (pts.length && leg.length && leg[0][0] === pts[pts.length - 1][0] && leg[0][1] === pts[pts.length - 1][1]) leg.shift();
       pts = pts.concat(leg);
@@ -520,5 +550,16 @@ class LiveMap {
     if (pts.length < 2) return;
     this.highlight = L.polyline(pts, { color: color || '#2563eb', weight: 8, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(this.map);
     this.map.fitBounds(this.highlight.getBounds(), this.fitOpts());
+    // any leg that would be a straight line: get the real road shape, then redraw
+    if (missingLegs.length) {
+      const byId = this.byId;
+      Promise.all(missingLegs.map(([a, b]) => fetchLegGeometry(a, b, byId)))
+        .then(results => {
+          if (results.some(Boolean)) {
+            this.highlightKey = '';   // force redraw with the fetched shapes
+            this.drawHighlight(stopIds, color);
+          }
+        });
+    }
   }
 }

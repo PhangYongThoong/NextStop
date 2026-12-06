@@ -8,3 +8,4 @@ geomlog.txt
 tools/out/
 data/sessions.txt
 *.zip
+/ai_log.txt

@@ -15,14 +15,31 @@ routes AB/BA/C/D/13/E, timetables, changing buses or `InvalidRouteException`, us
 > soonest, and the *Compare Nearby Stops* tool tells a student standing between two stops which one to walk to. The app
 > keeps UM's service rules (no service on weekends or during Friday prayer, 12:30–2:30 PM).
 
+## New in 4.8: how the frontends connect to the Java backend (rule 2, paste into the report)
+> Both frontends use the same Java backend object, `TransitSystem`. The Swing GUI calls its methods directly in the same
+> program. The website is served by `WebServer`, a Java class built on the JDK's own `HttpServer`/`HttpsServer`. The
+> browser sends requests such as `POST /api/passenger/book` (pickup and drop-off), `POST /api/passenger/options` or
+> `GET /api/state`; `WebServer` calls the matching `TransitSystem` method (`bookRide()`, `tripOptions()`, ...) and returns
+> the result as JSON that we build by hand. All business rules, routing (Dijkstra, including the paths drawn on the map),
+> file storage and exceptions run in Java. The website only displays the results and refreshes every 2 seconds.
+> (The phone's camera counts people in the browser and sends only the number; the seat and capacity rules are in Java.)
+
+## New in 4.7: loop order (update the 22-stop list in the report)
+> The loop runs UM Central → KK3/KK4/KK7 → APM → KK8/KK10 → API → KK11 → KK5 → KK12 → KK1 → PASUM → KTM Angkasapuri →
+> Pantai Permai → Bangsar South → Faculty of Engineering → International House → Flat SS17 → SK Sri Damai → PJ220 Happy
+> Mansion → Gate A → PJ233 Shell 17/22 → Perumahan Seksyen 16 → KK13 → KK9 → UM Central (bus A; bus B drives it in
+> reverse). KK1 comes before PASUM and Faculty of Engineering right after Bangsar South because, on the real road network,
+> Bangsar South connects back to campus through Faculty of Engineering. With the original order the bus had to drive back
+> through Pantai Permai, KTM and PASUM to reach KK1; with this order no stop is passed twice in a lap.
+
 ## New in 4.1: passenger time (evidence for SDG 11)
 Paste into the results / discussion section:
 > To check that NextStop really shortens waiting, every bus keeps a driving clock: the minutes it has driven (distance ÷
 > its speed) plus the time at each stop it serves. When a passenger boards, the minutes since their booking are added to
 > the average wait; at the drop-off, the ride time is recorded together with the time the same ride would take on a bus
 > that stops at every stop. With a fixed 30-minute timetable a student who arrives at a random time waits 15 minutes on
-> average (half the interval). In our simulation (400 steps, about 160 trips) the average wait was **6.4 minutes** with
-> shortcut advisories (13.1 without), and the average ride **9.2 minutes** instead of **19.9 minutes** stopping
+> average (half the interval). In our simulation (400 steps, about 160 trips) the average wait was **about 6.5 minutes** with
+> shortcut advisories (15–18 without them), and the average ride **about 9 minutes** instead of **about 20 minutes** stopping
 > everywhere. The simulation has light demand, so real waits at peak hours would be longer; the measurement code is the
 > same, so the numbers can be checked with real bookings.
 

@@ -10,11 +10,10 @@ package smarttransit;
  *      (indexOf / substring / charAt) - no JSON libraries.
  *   3. API key, BASE_URL and MODEL are read from config.txt - never stored in source code.
  *   4. Throws AIServiceException (with a reason code) when key/internet/response fails.
- *   5. Every AI reply shown to the user is appended to ai_log.txt (MANDATORY rule).
+ *   5. Every AI reply shown to the user is appended to data/ai_log.txt by AIFeatures (MANDATORY rule).
  */
 public class AIHelper {
 
-    private static final String AI_LOG_FILE = "ai_log.txt";
     private static final int MAX_REPLY_CHARS = 800; // keep chatbox answers short
 
     private static final String SYSTEM_PROMPT =
@@ -91,29 +90,9 @@ public class AIHelper {
             reply = reply.substring(0, MAX_REPLY_CHARS) + "...";
         }
 
-        // ---- MANDATORY rule: every user-shown AI reply is logged ----
-        appendToLog(prompt, reply);
+        // Logging (MANDATORY rule): the caller, AIFeatures, writes every reply the user sees to
+        // data/ai_log.txt, including the offline fallback answers this class never sees.
         return reply;
-    }
-
-    // ------------------------------------------------------------------
-    // ai_log.txt - one entry per AI reply, pipe-delimited like the other
-    // .txt files so FileManager can read it with the same style.
-    // Format: timestamp | PROMPT: ... | REPLY: ...
-    // Logging must never crash the app.
-    // ------------------------------------------------------------------
-    private static void appendToLog(String prompt, String reply) {
-        String timestamp = java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        try {
-            java.io.BufferedWriter log = new java.io.BufferedWriter(new java.io.FileWriter(AI_LOG_FILE, true));
-            log.write(timestamp + " | PROMPT: " + prompt.replace("\n", " ")
-                    + " | REPLY: " + reply.replace("\n", " "));
-            log.newLine();
-            log.close();
-        } catch (java.io.IOException e) {
-            System.out.println("Warning: could not write to " + AI_LOG_FILE);
-        }
     }
 
     // ------------------------------------------------------------------

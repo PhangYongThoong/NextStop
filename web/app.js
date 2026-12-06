@@ -303,36 +303,6 @@ function stopById(id) { return state.stops.find(x => x.id === id); }
 function stopName(id) { const s = stopById(id); return s ? s.name : id; }
 
 /** Stops a route visits going from one stop to another, following its loop. */
-function loopStops(route, from, to) {
-  const n = route.stops.length, i = route.stops.indexOf(from), j = route.stops.indexOf(to);
-  if (i < 0 || j < 0) return null;
-  const out = [from];
-  for (let k = (i + 1) % n; ; k = (k + 1) % n) { out.push(route.stops[k]); if (k === j) break; }
-  return out;
-}
-
-/** Same rule as ShuttleRoute.servesTrip in Java: the loop never ends, so a bus on it can take
-    a passenger between any two different stops it serves (riding through UM Central is fine). */
-function servesTrip(route, a, b) {
-  const i = route.stops.indexOf(a), j = route.stops.indexOf(b);
-  return i >= 0 && j >= 0 && i !== j;
-}
-
-/** Stops passed riding from a to b on a loop (fewer = shorter ride). */
-function loopHops(route, a, b) {
-  const n = route.stops.length, i = route.stops.indexOf(a), j = route.stops.indexOf(b);
-  return (j - i + n) % n;
-}
-
-function routesServing(a, b) { return state.routes.filter(r => servesTrip(r, a, b)); }
-
-/** Change stop for a trip that needs two buses (UM Central first), or null. */
-function transferStop(a, b) {
-  const order = state.stops.slice().sort((x, y) => (y.name === 'UM Central') - (x.name === 'UM Central'));
-  const hub = order.find(s => s.id !== a && s.id !== b && routesServing(a, s.id).length && routesServing(s.id, b).length);
-  return hub ? hub.id : null;
-}
-
 // ======================= passenger: choosing stops =======================
 
 function initStops() {
@@ -460,33 +430,27 @@ function wirePassenger() {
   $$('#suggest button').forEach(b => b.onclick = () => askAI(b.textContent));
 }
 
-/** Which routes serve the chosen stops (or where to change), and when the next one leaves. Also previews the path. */
-function renderRouteHint() {
-  if (!state || !pickupId || !dropoffId) return;
+/** The A / B lines for the chosen stops. The Java backend works them out (/api/passenger/options,
+    TransitSystem.tripOptions); this only shows them and previews the path on the map. */
+let hintRequest = 0;
+async function renderRouteHint() {
+  if (!state || !pickupId || !dropoffId || !me || me.role !== 'PASSENGER') return;
   const p = pickupId, d = dropoffId;
-  const serving = routesServing(p, d);
+  const my = ++hintRequest;
   let html;
   mapPath = null; mapColor = null;
   if (p === d) html = `<div class="banner">${esc(t('same_stop'))}</div>`;
-  else if (serving.length) {
-    // both loop directions serve every stop: show each with its ride length and next bus, shortest ride first
-    const opts = serving.map(r => ({ r, hops: loopHops(r, p, d), wait: r.nextBus[r.stops.indexOf(p)], seats: r.nextBusSeats[r.stops.indexOf(p)] }))
-      .sort((x, y) => x.hops - y.hops);
-    html = `<div class="stack" style="gap:6px">${opts.map((o, i) => `<div class="row" style="gap:8px;align-items:flex-start">${routeBadge(o.r.code)}
-      <span class="small" style="flex:1"><b>${esc(o.wait < 0 ? t('no_bus_now') : o.wait === 0 ? t('bus_at_stop') : t('next_bus_in', { min: o.wait }))}</b>${o.wait < 0 ? '' : ' · ' + esc(o.seats > 0 ? t('seats_free', { n: o.seats }) : t('bus_full'))}
-      · ${esc(t('n_stops_ride', { n: o.hops }))}${i === 0 && opts.length > 1 ? ' · ' + esc(t('shorter_ride')) : ''}</span></div>`).join('')}
-</div>`;
-    mapPath = loopStops(opts[0].r, p, d);
-    mapColor = routeColor(opts[0].r.code);
-  } else {
-    const hub = transferStop(p, d);
-    if (!hub) html = `<div class="banner">${esc(t('no_route'))}</div>`;
+  else {
+    let opts = [];
+    try { opts = (await Api.call('/api/passenger/options', { pickup: p, dropoff: d })).options; } catch (e) { return; }
+    if (my !== hintRequest) return;            // the stops changed while waiting: a newer answer is coming
+    if (!opts.length) html = `<div class="banner">${esc(t('no_route'))}</div>`;
     else {
-      const a = routesServing(p, hub), b = routesServing(hub, d);
-      html = `<div class="row wrap" style="gap:6px">${a.map(r => routeBadge(r.code)).join('')}
-        <span class="small">→ ${esc(t('change_at', { hub: stopName(hub) }))} →</span>${b.map(r => routeBadge(r.code)).join('')}</div>`;
-      mapPath = loopStops(a[0], p, hub).concat(loopStops(b[0], hub, d).slice(1));
-      mapColor = routeColor(a[0].code);
+      html = `<div class="stack" style="gap:6px">${opts.map((o, i) => `<div class="row" style="gap:8px;align-items:flex-start">${routeBadge(o.code)}
+      <span class="small" style="flex:1"><b>${esc(o.wait < 0 ? t('no_bus_now') : o.wait === 0 ? t('bus_at_stop') : t('next_bus_in', { min: o.wait }))}</b>${o.wait < 0 ? '' : ' · ' + esc(o.seats > 0 ? t('seats_free', { n: o.seats }) : t('bus_full'))}
+      · ${esc(t(o.hops === 1 ? 'one_stop_ride' : 'n_stops_ride', { n: o.hops }))}${i === 0 && opts.length > 1 ? ' · ' + esc(t('shorter_ride')) : ''}</span></div>`).join('')}</div>`;
+      mapPath = opts[0].path;
+      mapColor = routeColor(opts[0].code);
     }
   }
   $('#routeHint').innerHTML = html;
@@ -538,9 +502,11 @@ function ticketHtml(bk) {
   const total = Math.max(bk.eta, bk.liveEta, 1);
   const progress = confirmed ? Math.max(0.06, 1 - bk.liveEta / total) : 0.5;
   const C = 2 * Math.PI * 34;
-  const stops = bk.route.map(id => {
-    const end = id === bk.pickupId || id === bk.dropoffId;
-    const label = id === bk.pickupId ? t('pickup_tag') : id === bk.dropoffId ? t('dropoff_tag') : '';
+  // only the first stop is the pickup and the last is the drop-off (a stop the bus passes again is just passed)
+  const last = bk.route.length - 1;
+  const stops = bk.route.map((id, i) => {
+    const end = i === 0 || i === last;
+    const label = i === 0 ? t('pickup_tag') : i === last ? t('dropoff_tag') : '';
     return `<li class="${end ? 'end' : 'skip'}">${esc(stopName(id))}<span class="muted">${esc(label)}</span></li>`;
   }).join('');
   const near = confirmed && bk.stopsAway >= 0 && bk.stopsAway <= 1;
@@ -902,7 +868,7 @@ async function refreshDriver() {
           : q.action === 'SKIP_FULL' ? t('waiting_full', { n: q.pickups })
           : t('pick_drop', { p: q.pickups, d: q.dropoffs })}</div>
       </div>`).join('') : `<div class="muted small">${esc(t('no_required'))}</div>`;
-    mapPath = [b.stopId].concat(r.queue.map(q => q.stopId));
+    mapPath = r.drivePath;                   // worked out in Java (WebServer: roadPathThrough)
     mapColor = routeColor(b.route);
   }
   $('#tripLog').textContent = r.log.join('\n') || t('no_trips');

@@ -203,7 +203,7 @@ let ROAD_GEOMETRY_READY = fetch('road-geometry.json?v=' + Date.now())
   .then(g => { ROAD_GEOMETRY = g; console.log('[NextStop] geometry keys:', Object.keys(g).length, 'S13|S12 pts:', (g['S13|S12']||[]).length); })
   .catch(() => {});
 
-/** Road network from the server (stop -> [neighbour, km]), used when two loop stops have no direct road. */
+/** Which stops have a direct road between them (from the server), used to know which legs have a road shape. */
 let ROAD_ADJ = null;
 function setRoads(roads) {
   ROAD_ADJ = {};
@@ -213,43 +213,11 @@ function setRoads(roads) {
   });
 }
 
-/** Stops on the shortest road from a to b (Dijkstra, same idea as TransitSystem.shortestPath), or null. */
-function roadPath(a, b) {
-  if (!ROAD_ADJ || !ROAD_ADJ[a]) return null;
-  const dist = { [a]: 0 }, prev = {}, done = new Set();
-  for (;;) {
-    let u = null;
-    for (const k in dist) if (!done.has(k) && (u === null || dist[k] < dist[u])) u = k;
-    if (u === null) return null;
-    if (u === b) break;
-    done.add(u);
-    (ROAD_ADJ[u] || []).forEach(([v, km]) => {
-      if (!done.has(v) && (dist[v] === undefined || dist[u] + km < dist[v])) { dist[v] = dist[u] + km; prev[v] = u; }
-    });
-  }
-  const path = [b];
-  while (path[0] !== a) path.unshift(prev[path[0]]);
-  return path;
-}
-
-/** Points for the drive between two stops: the saved road shape, or the shortest road through other
-    stops when there is no direct road, or else a straight line. */
-function roadPoints(fromId, toId, byId, depth) {
+/** Points for the road between two neighbouring stops: the saved road shape, or a straight line.
+    Paths always come from the Java backend with every stop on the way, so each leg is one road. */
+function roadPoints(fromId, toId, byId) {
   const g = ROAD_GEOMETRY[fromId + '|' + toId] || ROAD_GEOMETRY[toId + '|' + fromId];
   if (g && g.length > 1) return g.slice();   // a copy: callers may drop its first point
-  const direct = ROAD_ADJ && (ROAD_ADJ[fromId] || []).some(([v]) => v === toId);
-  if (!direct && !depth) {
-    const path = roadPath(fromId, toId);
-    if (path && path.length > 2) {
-      let pts = [];
-      for (let i = 0; i + 1 < path.length; i++) {
-        const leg = roadPoints(path[i], path[i + 1], byId, 1);
-        if (pts.length && leg.length && leg[0][0] === pts[pts.length - 1][0] && leg[0][1] === pts[pts.length - 1][1]) leg.shift();
-        pts = pts.concat(leg);
-      }
-      return pts;
-    }
-  }
   const a = byId[fromId], b = byId[toId];
   return a && b ? [[a.lat, a.lon], [b.lat, b.lon]] : [];
 }
@@ -331,7 +299,7 @@ class LiveMap {
     this.stopMarkersByRoute = {}; // route code -> the stops it serves
     // each official route as a thin coloured line, following real road shapes
     state.routes.forEach((r, ri) => {
-      const ids = r.stops.concat([r.stops[0]]);
+      const ids = r.drawPath;            // the whole lap along real roads, worked out in Java
       let pts = [];
       for (let i = 0; i + 1 < ids.length; i++) {
         const leg = roadPoints(ids[i], ids[i + 1], byId);

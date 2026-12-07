@@ -273,6 +273,42 @@ public class ShortcutMapDialog extends JDialog {
         nextstop.NextStopEngine engine = new nextstop.NextStopEngine();
         return show(parent, bus, engine, net, stops, stopCount);
     }
+    /**
+     * Draws a shortcut that the caller has ALREADY decided (e.g. smarttransit's
+     * TransitSystem.shortcutOffer), instead of working one out again here.
+     * The popup always appears, and the driver's button choice is returned.
+     *
+     * @param routeIds  the stops of the shortcut, from the bus's stop to the target stop
+     * @param shortKm   length of the shortcut
+     * @param loopKm    length of the same trip on the loop route
+     */
+    public static boolean showRoute(JFrame parent, String busId, String plateNumber,
+                                    String busStopId, String direction,
+                                    String[] routeIds, double shortKm, double loopKm,
+                                    String[] stopIds, String[] stopNames,
+                                    String[] roads, int roadCount,
+                                    double[] lats, double[] lons, int stopCount) {
+        if (routeIds == null || routeIds.length < 2) return false;
+        RoadNetwork net = new RoadNetwork();
+        try {
+            net.loadRoadsFromArray(roads, roadCount);
+        } catch (Exception e) {
+            return false;
+        }
+        for (int i = 0; i < stopCount; i++) {
+            net.addStopCoordinate(stopIds[i], lats[i], lons[i]);
+        }
+        BusStop[] stops = new BusStop[stopCount];
+        for (int i = 0; i < stopCount; i++) {
+            stops[i] = new BusStop(stopIds[i], stopNames[i], 1.0);
+        }
+        LoopBus bus = new LoopBus(busId, plateNumber, 40, direction, busStopId);
+        ShortcutMapDialog dlg = new ShortcutMapDialog(parent, bus, routeIds, shortKm, loopKm, net,
+                                                      stops, stopCount, LoopBus.DIR_COUNTER.equals(direction));
+        dlg.setVisible(true); // modal: blocks until the driver answers
+        return dlg.taken;
+    }
+
     public static boolean show(JFrame parent, LoopBus bus, NextStopEngine engine,
                                RoadNetwork network, BusStop[] stops, int stopCount) {
         if (bus == null || engine == null || network == null || !network.hasCoordinates()) {

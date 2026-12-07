@@ -30,6 +30,46 @@ The backend follows the report: plain Java (JDK 17+), **arrays with counters and
 pipe-delimited `.txt` files, custom exceptions, the `User` and `DashboardPanel` hierarchies, Dijkstra on a
 `double[][]` distance matrix, and `AIHelper` with hand-written JSON. **No external Java libraries are used.**
 
+### New in 4.9: put the website online for everyone (Render)
+`Dockerfile` + "cloud mode": when the host sets the `PORT` environment variable, `WebServer` opens just that port with
+plain HTTP (the host adds HTTPS, so phones need no certificate), and settings such as `API_KEY` can come from environment
+variables instead of `config.txt`. On your laptop nothing changes. Steps:
+1. Upload this version to GitHub (the `Dockerfile` must be in the top folder of the repo).
+2. Go to **render.com** → *Get Started* → sign up with **GitHub**.
+3. **New + → Web Service** → pick your NextStop repo (allow Render to see it if asked; private repos are fine).
+4. Render finds the Dockerfile. Choose a name (it becomes `https://<name>.onrender.com`), region **Singapore**,
+   instance type **Free**.
+5. Under **Environment Variables** add `API_KEY` = your ILMU key (optional: `BASE_URL`, `MODEL`). Never put the key on GitHub.
+6. Click **Deploy Web Service**. The first build takes a few minutes; when the log says
+   "NextStop web server is running in cloud mode", open the link on any phone or laptop.
+- Free plan: the site sleeps after a while with no visitors; the first visit then takes about a minute. Open it a few
+  minutes before a demo. Bookings made online reset to the demo data when the service restarts or redeploys.
+- Every push to GitHub redeploys automatically. Times use Malaysia time (`-Duser.timezone=Asia/Kuala_Lumpur`).
+
+### New in 4.8: all processing in Java
+- The website no longer works anything out itself. The A / B lines on the booking screen come from
+  `/api/passenger/options` (`TransitSystem.tripOptions`: stops on the ride, next bus, free seats), and every path drawn on
+  the map (each loop, the trip preview, the driver's queue) comes from Java with all stops on the way
+  (`TransitSystem.roadPathThrough`, Dijkstra). The JavaScript Dijkstra and stop-counting were removed; the website only
+  displays what Java sends (hackathon rule: "the frontend must use the Java backend for all processing").
+
+### New in 4.7: team changes merged, and fixes
+- **Team additions kept:** the `src/nextstop` module (console app, `NextStopEngine`, `RoadNetwork`, the Google-Maps-style
+  **shortcut map popup** in the Swing driver window), AI reason codes in `AIServiceException`, and the regenerated
+  `web/road-geometry.json` with real road shapes.
+- **Build scripts fixed:** `run`, `run-server` (.bat and .sh) now compile `src/nextstop` too. Before, they stopped with
+  "package nextstop does not exist" (NetBeans was fine because Maven compiles the whole `src` folder).
+- **Shortcut map popup fixed:** it now draws the shortcut `TransitSystem.shortcutOffer()` found, so the map always shows the
+  stop and road the bus really drives to. Before, it worked out its own target in stop-list order and ignored passengers
+  getting off, so it could point to the wrong stop, or not appear at all and silently answer "stay on route".
+- **One AI log:** `AIHelper` no longer writes a second `ai_log.txt` in the project folder; every reply is logged once in
+  `data/ai_log.txt` by `AIFeatures`.
+- **Loop order changed** so no bus drives back the way it came: … KK12 → **KK1 → PASUM** → KTM → Pantai Permai → Bangsar
+  South → **Engineering** → International House … In the overview order (Bangsar South → KK1) the shortest road from
+  Bangsar South to KK1 went back through Pantai Permai, KTM and PASUM, so PASUM → KK1 took 8.6 km. Now no stop is passed
+  twice in a lap (21.8 km instead of 21.3 km). **Update the stop list in the report to this order.**
+- The ticket shows "pickup" only on the first stop and "drop-off" only on the last.
+
 ### New in 4.2 / 4.3: simpler names and screens
 - The two loop directions are just **A** and **B**. Instead of "clockwise", the app says where the bus is heading:
   *"A · towards KK3 / KK4 / KK7"* on the booking screen, *"A · towards KTM Angkasapuri · at PASUM"* for drivers, and
@@ -49,15 +89,15 @@ pipe-delimited `.txt` files, custom exceptions, the `User` and `DashboardPanel` 
 - **Passenger time card:** every bus keeps a driving clock (minutes driven plus time at each stop served). When a
   passenger boards, the wait since booking is recorded; at the drop-off, the ride time and the time the same ride would
   take stopping at every stop. Dispatch shows the averages next to a **fixed 30-minute timetable (15 min average wait)**.
-  In a 400-tick simulation: average wait **6.4 min** with shortcuts (13.1 without) and average ride 9.2 min instead of
-  19.9 stopping everywhere. The numbers are saved in `stats.txt` and printed in the report.
+  In a 400-tick simulation: average wait **about 6.5 min** with shortcuts (15–18 without, no better than a timetable) and average ride about 9 min instead of
+  about 20 stopping everywhere (4.7 loop order, 3 runs). The numbers are saved in `stats.txt` and printed in the report.
 
 ### New in 4.0: NextStop campus loop
 The project is now **NextStop**. The six JPPHB routes (AB, BA, C, D, 13, E) and their timetables are gone:
 - **One 23-stop loop, two directions.** **A** (UM Central → KK3/4/7 → APM…) and **B** (UM Central → KK9 → KK13…) visit the same stops in opposite
-  order: UM Central → KK3/4/7 → APM → KK8/10 → API → KK11 → KK5 → KK12 → PASUM → KTM Angkasapuri → Pantai Permai →
-  Bangsar South → KK1 → Engineering → International House → Flat SS17 → SK Sri Damai → Happy Mansion → Gate A →
-  Shell 17/22 → Seksyen 16 → KK13 → KK9 → back to UM Central (about 20.5 km per lap).
+  order: UM Central → KK3/4/7 → APM → KK8/10 → API → KK11 → KK5 → KK12 → KK1 → PASUM → KTM Angkasapuri →
+  Pantai Permai → Bangsar South → Engineering → International House → Flat SS17 → SK Sri Damai → Happy Mansion → Gate A →
+  Shell 17/22 → Seksyen 16 → KK13 → KK9 → back to UM Central (about 21.8 km per lap).
 - **6 buses**, 3 each way, circulating continuously 7:30 AM – 10:00 PM with no timetable (about one bus every
   29 minutes in each direction, less when empty stops are skipped). Two of them are **express** buses.
 - **Booking picks the direction for you:** every bus with a free seat is checked, and the one that gets the passenger to
@@ -101,7 +141,7 @@ Server messages (error details, AI replies, trip log) stay in English; everythin
 
 | Loop | Stops (then round again) | Buses |
 |---|---|---|
-| A (UM Central towards KK3) | UM Central → KK3/KK4/KK7 → APM → KK8/KK10 → API → KK11 → KK5 → KK12 → PASUM → KTM Angkasapuri → Pantai Permai → Bangsar South → KK1 → Faculty of Engineering → International House → Flat SS17 → SK Sri Damai → PJ220 Happy Mansion → Gate A → PJ233 Shell 17/22 → Perumahan Seksyen 16 → KK13 → KK9 | WXY 1234, VAB 5678, VKN 9012 (express) |
+| A (UM Central towards KK3) | UM Central → KK3/KK4/KK7 → APM → KK8/KK10 → API → KK11 → KK5 → KK12 → KK1 → PASUM → KTM Angkasapuri → Pantai Permai → Bangsar South → Faculty of Engineering → International House → Flat SS17 → SK Sri Damai → PJ220 Happy Mansion → Gate A → PJ233 Shell 17/22 → Perumahan Seksyen 16 → KK13 → KK9 | WXY 1234, VAB 5678, VKN 9012 (express) |
 | B (UM Central towards KK9) | the same stops in reverse order | WVA 3456, WPE 1313, WQE 2026 (express) |
 
 The overview lists 22 stops; KK9 is kept as a 23rd stop between KK13 and UM Central.

@@ -1,0 +1,10 @@
+# never copied into the cloud image
+.git
+out
+target
+cert
+config.txt
+*.zip
+data/sessions.txt
+data/ai_log.txt
+ai_log.txt

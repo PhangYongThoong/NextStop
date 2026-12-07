@@ -73,6 +73,13 @@ public class WebServer {
     // =====================================================================
 
     public void start() throws IOException {
+        // Cloud hosting (e.g. Render) gives the port in the PORT environment variable and provides
+        // HTTPS itself, so then we open just that one plain HTTP port and skip our own certificate.
+        String cloudPort = System.getenv("PORT");
+        if (cloudPort != null && !cloudPort.trim().isEmpty()) {
+            startCloud(parsePort(cloudPort.trim(), 10000));
+            return;
+        }
         httpsPort = parsePort(FileManager.readConfig("HTTPS_PORT", "8443"), 8443);
         httpPort = parsePort(FileManager.readConfig("HTTP_PORT", "8080"), 8080);
         String[] ips = lanAddresses();
@@ -105,20 +112,7 @@ public class WebServer {
         http.createContext("/", this::handleHttp);
         http.setExecutor(Executors.newFixedThreadPool(8));
         http.start();
-
-        // simulation mode: every 5 seconds the buses move one stop (only when switched on by the admin)
-        java.util.concurrent.ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "simulation");
-            t.setDaemon(true);
-            return t;
-        });
-        ticker.scheduleAtFixedRate(() -> {
-            try {
-                system.simulateStep();
-            } catch (Exception e) {
-                System.out.println("Simulation error: " + e);
-            }
-        }, 5, 5, java.util.concurrent.TimeUnit.SECONDS);
+        startSimulationTicker();
 
         System.out.println();
         System.out.println("NextStop web server is running.");
@@ -132,6 +126,34 @@ public class WebServer {
             }
         }
         if (ips.length == 0) System.out.println("  (No Wi-Fi address found. Connect the laptop to Wi-Fi for phones.)");
+    }
+
+    /** Cloud mode: one plain HTTP port; the hosting service adds HTTPS in front of it. */
+    private void startCloud(int port) throws IOException {
+        HttpServer http = HttpServer.create(new InetSocketAddress(port), 0);
+        http.createContext("/", this::handle);        // no redirect: every visitor gets the website directly
+        http.setExecutor(Executors.newFixedThreadPool(16));
+        http.start();
+        startSimulationTicker();
+        System.out.println();
+        System.out.println("NextStop web server is running in cloud mode on port " + port
+                + " (HTTPS is provided by the hosting service).");
+    }
+
+    /** Simulation mode: every 5 seconds the buses move one stop (only when switched on in Demo settings). */
+    private void startSimulationTicker() {
+        java.util.concurrent.ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "simulation");
+            t.setDaemon(true);
+            return t;
+        });
+        ticker.scheduleAtFixedRate(() -> {
+            try {
+                system.simulateStep();
+            } catch (Exception e) {
+                System.out.println("Simulation error: " + e);
+            }
+        }, 5, 5, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     /** Binds one port and explains clearly what to do when it is already taken. */
@@ -455,6 +477,20 @@ public class WebServer {
         } else if (path.equals("/api/passenger/book")) {
             Booking bk = system.bookRide(id, param(data, "pickup"), param(data, "dropoff"));
             sendJson(ex, 200, "{\"booking\":" + bookingJson(bk) + "}");
+        } else if (path.equals("/api/passenger/options")) {
+            // A / B lines on the booking screen: worked out in Java, the website only shows them
+            String p = param(data, "pickup"), d = param(data, "dropoff");
+            String[][] rows = system.tripOptions(p, d);
+            StringBuilder sb = new StringBuilder("{\"options\":[");
+            for (int i = 0; i < rows.length; i++) {
+                ShuttleRoute line = system.findShuttleRoute(rows[i][0]);
+                Route ride = line == null ? null : system.loopPath(line, p, d);
+                if (i > 0) sb.append(',');
+                sb.append("{\"code\":").append(str(rows[i][0])).append(",\"hops\":").append(rows[i][1])
+                  .append(",\"wait\":").append(rows[i][2]).append(",\"seats\":").append(rows[i][3])
+                  .append(",\"path\":").append(ride == null ? "[]" : stopIdArray(ride)).append('}');
+            }
+            sendJson(ex, 200, sb.append("]}").toString());
         } else if (path.equals("/api/passenger/compare")) {
             StopOption[] r = system.compareStops(param(data, "a"), param(data, "walkA"), param(data, "b"),
                     param(data, "walkB"), param(data, "dropoff"));
@@ -513,6 +549,12 @@ public class WebServer {
             // passengers who boarded at the stop the bus is at now (the driver can mark a no-show)
             sb.append(",\"boardedHere\":").append(bus == null ? "[]"
                     : riderList(system.bookingsAt(plate, Booking.BOARDED, bus.getCurrentStopId(), true)));
+            // the road the bus drives through its queue, for the map (Dijkstra fills gaps between stops)
+            String[] through = new String[q.length + 1];
+            int tn = 0;
+            if (bus != null) through[tn++] = bus.getCurrentStopId();
+            for (int i = 0; i < q.length; i++) through[tn++] = q[i][0];
+            sb.append(",\"drivePath\":").append(stopIdArray(system.roadPathThrough(through, tn)));
             sb.append(",\"stopName\":").append(str(bus == null ? "" : system.stopName(bus.getCurrentStopId()))).append('}');
             sendJson(ex, 200, sb.toString());
         } else if (path.equals("/api/driver/noshow")) {
@@ -775,6 +817,16 @@ public class WebServer {
                 + ",\"freeSeats\":" + o.getFreeSeats() + "}";
     }
 
+    /** The stop IDs of a path as a JSON array. */
+    private String stopIdArray(Route r) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < r.getLength(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(str(system.getStop(r.getStopIndex(i)).getStopId()));
+        }
+        return sb.append(']').toString();
+    }
+
     /** The shortcut advisory for the driver's next stop, or null. */
     private String offerJson(LoopBus bus, Route[] offer) {
         if (offer == null) return "null";
@@ -839,7 +891,11 @@ public class WebServer {
                 LoopBus nb = system.nextBusAt(r, r.getStopId(j));
                 sb.append(j > 0 ? "," : "").append(nb == null ? -1 : nb.getFreeSeats());
             }
-            sb.append("],\"lapKm\":").append(Math.round(system.lapKm(r) * 10) / 10.0)
+            String[] lap = new String[r.getStopCount() + 1];
+            for (int j = 0; j < r.getStopCount(); j++) lap[j] = r.getStopId(j);
+            lap[r.getStopCount()] = r.getStopId(0);
+            sb.append("],\"drawPath\":").append(stopIdArray(system.roadPathThrough(lap, lap.length)));
+            sb.append(",\"lapKm\":").append(Math.round(system.lapKm(r) * 10) / 10.0)
               .append(",\"lapMin\":").append(system.lapMinutes(r))
               .append(",\"buses\":").append(system.activeBusesOn(r))
               .append(",\"headway\":").append(system.headwayMinutes(r)).append('}');

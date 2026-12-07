@@ -276,6 +276,9 @@ public class FileManager {
 
     /** Reads one KEY=value setting from config.txt, or returns the default. */
     public static String readConfig(String key, String defaultValue) {
+        // On a cloud host there is no config.txt: settings such as API_KEY come from environment variables.
+        String env = System.getenv(key);
+        if (env != null && !env.trim().isEmpty()) defaultValue = env.trim();
         File f = new File("config.txt");
         if (!f.exists()) return defaultValue;
         try (BufferedReader in = new BufferedReader(new FileReader(f))) {

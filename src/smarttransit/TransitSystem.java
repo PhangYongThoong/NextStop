@@ -577,6 +577,58 @@ public class TransitSystem {
         return b == null ? -1 : etaMinutes(b, busPath(b, stopId));
     }
 
+    /**
+     * The trip options shown on the booking screen, one row per loop that serves the trip:
+     * {loop code, stops on the ride, minutes until the next bus reaches the pickup (-1 = none),
+     * free seats on that bus (-1 = none)}. Sorted by the shortest ride first.
+     */
+    public synchronized String[][] tripOptions(String pickupId, String dropoffId) {
+        String[][] rows = new String[routeCount][];
+        int n = 0;
+        for (int i = 0; i < routeCount; i++) {
+            ShuttleRoute r = routes[i];
+            if (!r.servesTrip(pickupId, dropoffId)) continue;
+            int len = r.getStopCount();
+            int hops = (r.indexOf(dropoffId) - r.indexOf(pickupId) + len) % len;   // loop stops on the ride
+            LoopBus next = nextBusAt(r, pickupId);
+            int wait = next == null ? -1 : etaMinutes(next, busPath(next, pickupId));
+            rows[n++] = new String[] { r.getCode(), String.valueOf(hops), String.valueOf(wait),
+                    String.valueOf(next == null ? -1 : next.getFreeSeats()) };
+        }
+        // shortest ride first (insertion sort on plain arrays)
+        for (int i = 1; i < n; i++) {
+            String[] row = rows[i];
+            int j = i - 1;
+            while (j >= 0 && Integer.parseInt(rows[j][1]) > Integer.parseInt(row[1])) { rows[j + 1] = rows[j]; j--; }
+            rows[j + 1] = row;
+        }
+        String[][] result = new String[n][];
+        for (int i = 0; i < n; i++) result[i] = rows[i];
+        return result;
+    }
+
+    /**
+     * Every stop a bus passes when it drives through the given stops in order, filling each gap
+     * with the shortest road (Dijkstra). Used by the website to draw lines that follow real roads.
+     */
+    public synchronized Route roadPathThrough(String[] stopIds, int count) {
+        int[] temp = new int[stopCount * (count + 1) + 1];
+        int n = 0;
+        double km = 0;
+        for (int i = 0; i < count; i++) {
+            int idx = findStopIndex(stopIds[i]);
+            if (idx < 0) continue;
+            if (n == 0) { temp[n++] = idx; continue; }
+            Route leg = shortestPath(stops[temp[n - 1]].getStopId(), stopIds[i]);
+            if (leg == null) { temp[n++] = idx; continue; }
+            for (int k = 1; k < leg.getLength(); k++) temp[n++] = leg.getStopIndex(k);
+            km += leg.getTotalKm();
+        }
+        int[] path = new int[n];
+        for (int i = 0; i < n; i++) path[i] = temp[i];
+        return new Route(path, km);
+    }
+
     /** The active bus on a loop that reaches a stop first, or null if none runs. */
     public synchronized LoopBus nextBusAt(ShuttleRoute r, String stopId) {
         LoopBus best = null;

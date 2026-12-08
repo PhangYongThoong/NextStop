@@ -39,6 +39,16 @@ public abstract class LoopBus {
     // Driving clock: minutes this bus has driven and stopped since the program started (not saved).
     // Used to measure how long passengers wait and ride, in the same minutes as the ETAs.
     private double driveMinutes;
+    // Last CCTV cross-check (not saved): what the camera counted vs the boarding/alighting tally
+    private int cctvCount = -1;      // -1 = no camera reading yet
+    // Boarding check at the stop the bus is at (not saved)
+    private String busCode = "";     // 4-digit code on the driver's screen, new at every stop
+    private String checkPhase = "";  // "", MATCH, ASK, READY, UNCONFIRMED, DONE
+    private int checkMissing = 0;    // how many fewer people the camera counted than the tally
+    private long checkDeadline = 0;
+    private int checkCount = 0;      // riders shown in the result (READY / UNCONFIRMED / DONE)
+    private int tallyCount = -1;
+    private String cctvTime = "";
 
     public LoopBus(String busId, String plateNumber, int capacity, int onboard, String status, String currentStopId,
                String routeCode) {
@@ -96,6 +106,21 @@ public abstract class LoopBus {
     public void setShortcutTo(String stopId) { this.shortcutTo = stopId; }
     public String getDeclinedTo() { return declinedTo; }
     public double getDriveMinutes() { return driveMinutes; }
+    public int getCctvCount() { return cctvCount; }
+    public String getBusCode() { return busCode; }
+    public void setBusCode(String code) { busCode = code; }
+    public String getCheckPhase() { return checkPhase; }
+    public int getCheckMissing() { return checkMissing; }
+    public long getCheckDeadline() { return checkDeadline; }
+    public int getCheckCount() { return checkCount; }
+    public void setCheck(String phase, int missing, long deadline, int count) {
+        checkPhase = phase; checkMissing = missing; checkDeadline = deadline; checkCount = count;
+    }
+    public int getTallyCount() { return tallyCount; }
+    public String getCctvTime() { return cctvTime; }
+    public void setCctvCheck(int camera, int tally, String time) { cctvCount = camera; tallyCount = tally; cctvTime = time; }
+    /** Camera minus tally: positive = more people than the tally (unbooked riders), negative = fewer. */
+    public int getCctvDifference() { return cctvCount < 0 ? 0 : cctvCount - tallyCount; }
     public void addDriveMinutes(double minutes) { driveMinutes += minutes; }
     public void setDeclinedTo(String stopId) { this.declinedTo = stopId; }
 

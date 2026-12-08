@@ -2,7 +2,9 @@
    All data comes from the Java WebServer's /api/ endpoints. */
 'use strict';
 
-const ROUTE_COLORS = { A: '#2563eb', B: '#ea580c' };   // loop A (clockwise) / loop B (counter-clockwise)
+const ROUTE_COLORS = { A: '#2563eb', B: '#eab308' };   // loop A blue / loop B yellow (red is kept for drop-off and full buses)
+/** Text colour on a loop's colour: dark on yellow so 'B' stays readable, white otherwise. */
+function routeTextColor(code) { return code === 'B' ? '#1f2937' : '#fff'; }
 function routeColor(code) { return ROUTE_COLORS[code] || '#475569'; }
 
 /* ---------------- storage that never throws ---------------- */
@@ -148,7 +150,7 @@ function towardsFrom(code, stopId) {
   const i = r.stops.indexOf(stopId);
   return i < 0 ? '' : t('towards', { stop: stopNameOf(r.stops[(i + 1) % r.stops.length]) });
 }
-function routeBadge(code) { return `<span class="route-badge" data-route="${esc(code)}" title="${esc(t('filter_badge_title', { code: code }))}" style="background:${routeColor(code)};cursor:pointer">${esc(code)}</span>`; }
+function routeBadge(code) { return `<span class="route-badge" data-route="${esc(code)}" title="${esc(t('filter_badge_title', { code: code }))}" style="background:${routeColor(code)};color:${routeTextColor(code)};cursor:pointer">${esc(code)}</span>`; }
 
 /** Clicking any route badge filters the live map to that route only (click again to clear). */
 document.addEventListener('click', e => {
@@ -249,6 +251,9 @@ async function fetchLegGeometry(fromId, toId, byId) {
     return false;
   }
 }
+
+/** Small white bus drawn inside each bus marker, so buses look different from the round stop points. */
+const BUS_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="#fff" d="M5 3h14a2 2 0 0 1 2 2v11a2 2 0 0 1-1 1.73V20a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H7v1a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2.27A2 2 0 0 1 3 16V5a2 2 0 0 1 2-2zm1 3v5h12V6H6zm1.5 7.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>';
 
 class LiveMap {
   constructor(el) {
@@ -393,6 +398,12 @@ class LiveMap {
 
   /** Marker updates on every poll. Buses waiting together at a stop are shown as one "N buses" bubble. */
   updateLive(state, opts) {
+    opts = opts || {};
+    this.lastState = state; this.lastOpts = opts;     // to redraw when a bus point is tapped
+    if (!this.tapWired) {                               // tapping the map (not a bus) closes an open bus label
+      this.tapWired = true;
+      this.map.on('click', () => { if (this.expandedBus) { this.expandedBus = null; this.updateLive(this.lastState, this.lastOpts); } });
+    }
     const byId = this.byId || {};
     state.stops.forEach(s => {
       const waiting = s.waiting > 0;
@@ -415,6 +426,8 @@ class LiveMap {
     const inGroup = {};
     Object.keys(groups).forEach(id => { if (groups[id].length > 1) groups[id].forEach(b => { inGroup[b.plate] = true; }); });
 
+    // the user's own bus is always drawn on top; another single bus at the same stop moves down a little
+    const mine = state.buses.find(b => b.plate === opts.myPlate && !b.gpsLive);
     const seen = {};
     state.buses.forEach(b => {
       const prevStop = this.lastStop[b.plate];
@@ -425,21 +438,34 @@ class LiveMap {
       }
       seen[b.plate] = true;
       const dim = this.filter && b.route !== this.filter ? 'dimmed' : '';
-      const cls = ['bus-marker', dim, b.status !== 'ACTIVE' ? 'off' : b.full ? 'full' : '', b.gpsLive ? 'live' : '', opts.myPlate === b.plate ? 'mine' : ''].join(' ');
-      const html = `<span class="${cls}" style="background:${routeColor(b.route)}">${esc(b.route)} · ${esc(b.plate)}</span>`;
+      const isMine = opts.myPlate === b.plate;
+      const nudge = !isMine && mine && !b.gpsLive && b.stopId === mine.stopId ? 'nudge' : '';
+      // each bus is a small point; tap it to open its label ("B · WQE 2026"), tap again or the map to close
+      const open = this.expandedBus === b.plate;
+      const state2 = b.status !== 'ACTIVE' ? 'off' : b.full ? 'full' : '';
+      const cls = [open ? 'bus-marker' : 'bus-dot', dim, state2, b.gpsLive ? 'live' : '', isMine ? 'mine' : '', nudge].join(' ');
+      const html = open
+        ? `<span class="${cls}" style="background:${routeColor(b.route)};color:${routeTextColor(b.route)}">${esc(b.route)} · ${esc(b.plate)}</span>`
+        : `<span class="${cls}" style="background:${routeColor(b.route)}">${BUS_ICON}</span>`;
       let m = this.busMarkers[b.plate];
       const moved = prevStop && prevStop !== b.stopId && !b.gpsLive;
       if (!m) {
         const from = moved && byId[prevStop] ? [byId[prevStop].lat, byId[prevStop].lon] : [b.lat, b.lon];
         m = L.marker(from, { icon: L.divIcon({ html, className: '', iconSize: null }), zIndexOffset: 1000 }).addTo(this.map);
         m._html = html;
-        m.on('click', () => this.setRouteFilter(this.filter === m._route ? null : m._route));
+        m.on('click', e => {
+          L.DomEvent.stopPropagation(e);
+          this.expandedBus = this.expandedBus === m._plate ? null : m._plate;
+          this.updateLive(this.lastState, this.lastOpts);
+        });
         this.busMarkers[b.plate] = m;
       } else if (m._html !== html) {
         m.setIcon(L.divIcon({ html, className: '', iconSize: null }));
         m._html = html;
       }
       m._route = b.route;
+      m._plate = b.plate;
+      m.setZIndexOffset(open ? 3000 : isMine ? 2000 : 1000);
       if (moved) this.animate(m, roadPoints(prevStop, b.stopId, byId), [b.lat, b.lon]);
       else if (!m._anim) m.setLatLng([b.lat, b.lon]);
       m.bindTooltip(`${b.plate} · ${routeLabel(b.route)} · ${b.status === 'ACTIVE'
@@ -492,6 +518,78 @@ class LiveMap {
       else { marker._anim = null; marker.setLatLng(end); }
     };
     marker._anim = requestAnimationFrame(step);
+  }
+
+  /** 📍 pins for the trip's pickup (route colour) and drop-off (red). Pass nulls to remove them. */
+  showTripPins(pickupId, dropoffId, color) {
+    if (!this.byId) return;
+    const key = [pickupId, dropoffId, color].join('|');
+    if (key === this.pinKey) return;
+    this.pinKey = key;
+    (this.pinLayers || []).forEach(l => this.map.removeLayer(l));
+    this.pinLayers = [];
+    const pin = (id, fill, label) => {
+      const s = this.byId[id];
+      if (!s) return;
+      const html = `<div class="trip-pin"><svg viewBox="0 0 24 32" width="30" height="40"><path d="M12 0C5.4 0 0 5.2 0 11.7 0 20.5 12 32 12 32s12-11.5 12-20.3C24 5.2 18.6 0 12 0z" fill="${fill}" stroke="#fff" stroke-width="2"/><circle cx="12" cy="11.5" r="4.5" fill="#fff"/></svg></div>`;
+      const m = L.marker([s.lat, s.lon], { icon: L.divIcon({ html, className: '', iconSize: [30, 40], iconAnchor: [15, 40] }), zIndexOffset: 2500 }).addTo(this.map);
+      m.bindTooltip(`${label} · ${s.name}`, { direction: 'top', offset: [0, -38] });
+      this.pinLayers.push(m);
+    };
+    if (pickupId && dropoffId && pickupId !== dropoffId) {
+      pin(pickupId, color || '#2563eb', t('pickup'));
+      pin(dropoffId, '#dc2626', t('dropoff'));
+    }
+  }
+
+  /** "You are here" dot and a dotted walking line to the pickup with "🚶 4 min · 290 m" (the route comes from Java). */
+  showWalk(here, walk) {
+    (this.walkLayers || []).forEach(l => this.map.removeLayer(l));
+    this.walkLayers = [];
+    if (!here) return;
+    const dot = L.circleMarker([here.lat, here.lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#ec4899', fillOpacity: 1 }).addTo(this.map);   // you are here: pink
+    dot.bindTooltip(t('you_are_here'));
+    this.walkLayers.push(dot);
+    if (here.accuracy && here.accuracy < 300) {
+      this.walkLayers.push(L.circle([here.lat, here.lon], { radius: here.accuracy, color: '#ec4899', weight: 0, fillOpacity: .12, interactive: false }).addTo(this.map));
+    }
+    if (!walk || walk.atStop || !walk.points) return;
+    const line = L.polyline(walk.points, { color: '#1a73e8', weight: 6, opacity: .95, dashArray: '1 11', lineCap: 'round' }).addTo(this.map);
+    // the walking time sits above the "you are here" dot, so it never covers the pickup pin
+    dot.unbindTooltip();
+    dot.bindTooltip(`🚶 ${t('walk_label', { min: walk.minutes, m: walk.metres })}`, { permanent: true, direction: 'top', offset: [0, -10], className: 'walk-label' });
+    this.walkLayers.push(line);
+    if (!this.walkFitted) {                         // show the whole walk once, not on every update
+      this.walkFitted = true;
+      this.map.fitBounds(line.getBounds().extend([here.lat, here.lon]), this.fitOpts());
+    }
+  }
+
+  /** Shortcut advisory preview: the normal route as a grey dashed line and the shortcut in green
+      (both paths come from Java). Pass nulls to remove it. */
+  showShortcut(routeIds, shortIds) {
+    if (!this.byId) return;                     // map not drawn yet: try again on the next update
+    const key = (routeIds || []).join(',') + '|' + (shortIds || []).join(',');
+    if (key === this.shortcutKey) return;
+    this.shortcutKey = key;
+    (this.shortcutLayers || []).forEach(l => this.map.removeLayer(l));
+    this.shortcutLayers = [];
+    if (!routeIds || !shortIds) return;
+    const pts = ids => {
+      let out = [];
+      for (let i = 0; i + 1 < ids.length; i++) {
+        const leg = roadPoints(ids[i], ids[i + 1], this.byId);
+        if (out.length && leg.length && leg[0][0] === out[out.length - 1][0] && leg[0][1] === out[out.length - 1][1]) leg.shift();
+        out = out.concat(leg);
+      }
+      return out;
+    };
+    const route = L.polyline(pts(routeIds), { color: '#64748b', weight: 6, opacity: .85, dashArray: '2 10', lineCap: 'round' }).addTo(this.map);
+    const shortcut = L.polyline(pts(shortIds), { color: '#16a34a', weight: 8, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(this.map);
+    route.bindTooltip(t('route_way'));
+    shortcut.bindTooltip(t('shortcut_way'));
+    this.shortcutLayers = [route, shortcut];
+    this.map.fitBounds(route.getBounds().extend(shortcut.getBounds()), this.fitOpts());
   }
 
   /** Highlight a path (array of stop IDs) in the given colour, following real road shapes. */

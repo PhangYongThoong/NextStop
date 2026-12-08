@@ -1,4 +1,4 @@
-# Report updates for the current version (NextStop 4.0)
+# Report updates for the current version (NextStop 6.4)
 
 The project grew beyond the starter report. Here are the report sections to change, with text you can paste.
 **Version 4.0 replaced the six JPPHB routes with the NextStop loop.** Where an older section below still talks about
@@ -9,11 +9,114 @@ routes AB/BA/C/D/13/E, timetables, changing buses or `InvalidRouteException`, us
 
 ## 1.1 Project overview: add after the first sentences
 > NextStop replaces fixed-schedule departures with a **continuous two-way loop**: six buses (three on loop A, three on
-> loop B, the same stops in the opposite order) circulate through 23 UM stops from 7:30 AM to 10:00 PM. Each bus keeps its direction's stop order
+> loop B, the same stops in the opposite order) circulate through 20 UM stops from 7:30 AM to 10:00 PM. Each bus keeps its direction's stop order
 > but only stops where a passenger is waiting or getting off, and the driver is offered a shortcut when the stops in
 > between are empty. Every booking goes to the bus, in either direction, that gets the student to the destination
 > soonest, and the *Compare Nearby Stops* tool tells a student standing between two stops which one to walk to. The app
 > keeps UM's service rules (no service on weekends or during Friday prayer, 12:30–2:30 PM).
+
+## New in 6.4: 20-stop loop, arrival times, wrong bus (business rules 25-27)
+- **Loop (update section 1 and the stop list):** UM Central → KK3/KK4/KK7 → APM → KK8/KK10 → API → KK11 → KK5 → KK12 → KK1
+  → PASUM → Faculty of Engineering → International House → Flat SS17 → SK Sri Damai → PJ220 Happy Mansion → Gate A → PJ233
+  Shell 17/22 → Perumahan Seksyen 16 → KK13 → KK9 → UM Central (B in reverse); 20 stops, 13.9 km per lap.
+  > KTM Angkasapuri, Pantai Permai and Bangsar South were removed. They made up 7.9 km of the 21.8 km lap but only about 6%
+  > of trips, and RapidKL T789 already connects UM with Bangsar South and Pantai Hillpark. NextStop focuses on the campus
+  > and student housing; the website tells off-campus travellers to use RapidKL. (Check current RapidKL routes on MyRapid
+  > before quoting them.)
+- **25. Time per stop only where the bus stops.** `etaMinutes(bus, route)` adds the bus's time per stop (1 min, express
+  0.5) only for stops on the way with a booked pickup or a drop-off for that bus (`busStopsAt`). Average trip over all
+  380 stop pairs: 18 min (was 28 min with the old loop and old rule).
+- **26. Which bus to book.** For every active bus serving the trip, `tripTimes()` gives {wait, ride, arrival}. `pickBus()`
+  takes the bus that arrives first, unless a bus that comes sooner arrives less than `WAIT_SAVING_MIN` (10) minutes later:
+  then the passenger takes the sooner one instead of waiting. `bookRide()` (through `chooseBus`) and `tripOptions()` use the
+  same rule, so the recommended line on the booking screen is always the bus the booking gets.
+- **27. Wrong bus.** `otherBusAtPickup(booking)`: while a booking is CONFIRMED and its bus is not at the pickup, another
+  active bus there is reported and the passenger is warned. Bus codes are unique (`newBusCode`), so
+  `findBusByCode(code)` tells which bus a passenger is on. `switchBus(passenger, code, plate)` cancels the old booking
+  (frees the reserved seat, or corrects the on-board count if it had been boarded automatically), creates a BOARDED booking
+  on the bus they are on with the same drop-off (checked in when they used the code), so that bus stops for them.
+  `switchAdvice()` checks if getting off at the next stop and taking another bus saves at least 10 minutes;
+  `getOffAt()` then moves their drop-off to that stop. Errors: unknown code, own bus, bus already at the drop-off
+  (`InvalidInputException` / `InvalidStopSelectionException`).
+- **Screenshots to add:** the A/B lines with the green recommendation; the "not your bus" warning; "Got on a different
+  bus?"; "Switched to WVA 3456" with the faster option.
+
+## New in 6.3: check-in and no-show (business rules 23-24)
+- **Business rule 23 (check-in).** Passengers waiting at a stop are boarded automatically when the bus arrives, so the
+  system needs to know who really got on. While the bus is at the pickup:
+  - the phone's location is sent to `reportPresence()`; within **50 m** of the stop the passenger is checked in
+    automatically (✓);
+  - or the passenger taps **"I'm on the bus"**: with location, `checkIn()` accepts it within 80 m and otherwise throws
+    `InvalidInputException` ("You seem to be 600 m from KK9"); without location, they type the **4-digit bus code**
+    shown on the driver's screen (a new code at every stop, so a code cannot be shared from somewhere else).
+  The driver sees each passenger who boarded at the stop as ✓ (checked in) or ⚠ (not yet).
+- **Business rule 24 (camera decides, not the driver).** The driver can no longer mark no-shows one by one. Only when the
+  CCTV / AI camera counts **fewer** people than the tally (`updateOccupancy` → `startBoardingCheck`):
+  1. the ⚠ passengers are asked "Your bus is leaving X. Are you on the bus?" for **30 seconds**;
+  2. `tickChecks()` then compares: if the ⚠ passengers left are **no more than the missing people**, the driver gets one
+     button, **"No-show these N"** (`noShowSuspects()`); if there are more ⚠ passengers than missing people, nobody can tell
+     who is missing, so they become **unconfirmed**; if everyone checked in, it is noted as a camera error;
+  3. an unconfirmed passenger's drop-off still counts as demand. When it becomes the bus's **next required stop**, the
+     passenger is asked "Are you getting off at KK9?" for 30 seconds. Yes → a normal STOP. No answer → `NO_SHOW`, the stop
+     drops out of the queue, and only then can a shortcut be offered (`shortcutOffer()` waits for the answer; the driver
+     sees "⏳ Checking a passenger for KK9… shortcut after this check").
+  If the camera count matches the bookings, nothing happens: a passenger who missed the bus is their own responsibility.
+  A no-show from the camera check does not lower the on-board count again, because the camera count already did.
+  Simulated riders count as checked in.
+- **Key methods (add to 3.2):**
+
+| Method | Explanation |
+|---|---|
+| `reportPresence(passengerId, lat, lon)` | Distance from the phone to the pickup (`metresBetween`); within 50 m sets the check-in to LOCATION |
+| `checkIn(passengerId, lat, lon, code)` | "I'm on the bus": location within 80 m, or the bus code; otherwise `InvalidInputException` |
+| `startBoardingCheck(bus, missing)` | After a camera count: asks the riders who did not check in (30 s), or notes MATCH |
+| `tickChecks()` | Ends the 30-second questions: READY (one tap) / UNCONFIRMED, and asks or no-shows unconfirmed drop-offs |
+| `noShowSuspects(driver)` | The one-tap no-show, only allowed in the READY state |
+| `confirmDropoff(passengerId)` | An unconfirmed rider answers "yes, I'm getting off at X" |
+
+- `Booking` gets fields that are not saved: `checkIn`, `distanceMetres`, `unconfirmed`, `askType`, `askDeadline`.
+  `LoopBus` gets `busCode` and the stop's check (`checkPhase`, `checkMissing`, `checkDeadline`, `checkCount`).
+  `markNoShow()` (rule 15, driver taps No-show per passenger) is removed; rule 15 now reads "a passenger becomes `NO_SHOW`
+  through the camera check (rule 24)".
+- **Screenshots to add:** the driver's card with the bus code and ✓/⚠; the passenger's "I'm on the bus" and code entry;
+  "Are you on the bus?"; the driver's "No-show these 1" button.
+
+## New in 5.9: full-bus rule, trip pins, walking route
+- **Business rule 22 (full bus):** when on board + reserved seats reach capacity, the driver screen shows "FULL · booked
+  passengers only" and the driver lets on only passengers with a booking for that bus. Registering on board is never
+  refused (the passenger is already on the bus); the on-board count rises by one, capped at the capacity.
+- **Walking route:** new class **`WalkRouter`** (Entity/helper): `route(fromLat, fromLon, toLat, toLon)` calls the
+  OpenStreetMap foot-routing service with `HttpURLConnection`, parses `"distance"` and `"coordinates"` with `indexOf`/
+  `substring`/`split` into a `double[][]`, and falls back to a straight line x 1.3 when offline. Walking speed 80 m/min.
+- **Screenshots to add:** the ticket with 📍 pins and the dotted walking line; the driver's FULL sign.
+
+## New in 5.6: on-board registration (business rule 21)
+- **21. Riders without a booking must register on board.** Stop-skipping and shortcuts only know where *booked*
+  passengers get off, so a rider without a booking could have their stop skipped. When a passenger opens the website
+  without an active booking, it asks whether they are on a bus; if yes, they choose the bus and their drop-off and
+  `registerOnBoard()` creates a BOARDED booking (pickup = where the bus is). Checks: one active booking per passenger
+  (`DuplicateBookingException`), the bus exists and is in service (`InvalidInputException`), the drop-off is on the
+  bus's loop and not the current stop (`InvalidStopSelectionException`). There is no "bus full" check: the passenger is
+  already on the bus, so the on-board count just goes up by one (capped at the capacity, as the camera may have counted them).
+  The question appears at every log-in (and each time the site is opened) unless the passenger has an active booking. The CCTV cross-check still flags riders who never register.
+- Good for the video's error-handling part: choose the stop the bus is at, or register while you already have a booking.
+
+## New in 5.0: CCTV cross-check and demand forecast (AI analytics from the overview)
+**Business rules (add):**
+- **19. CCTV cross-check:** when a camera count arrives (phone AI camera or simulated CCTV), it is compared with the
+  bus's boarding/alighting tally (the on-board number since the last camera reading). A difference of
+  `CCTV_TOLERANCE` (3) or more is flagged: more people means riders without a booking, fewer means someone got off
+  early or is hidden from the camera. The camera count then becomes the new on-board number.
+- **20. Demand forecast:** an hour is a peak hour when it has at least 3 bookings and at least 1.5 times the average of
+  the hours that have bookings. For each peak (busiest first) the system names the busiest pickup stop and recommends
+  starting an extra bus there 15 minutes before; in the hour before a peak it shows *PEAK SOON*; any stop with
+  `CROWDED_STOP` (5) or more people waiting is shown as *CROWDED NOW*.
+
+**Key methods (add):** `updateOccupancy()` (cross-check), `cctvMismatch()`, `bookingsByHour()` (int[24] counts),
+`peakHours()` (insertion sort on a plain array), `busiestStopInHour()`, `demandForecast()`; `simulateCctv()` uses
+`OccupancySensorSimulator` (Member 3) to fake camera readings with walk-on riders in simulation mode.
+
+**Screenshots to add:** the camera card with a CCTV warning, the Demand forecast card on Dispatch.
 
 ## New in 4.8: how the frontends connect to the Java backend (rule 2, paste into the report)
 > Both frontends use the same Java backend object, `TransitSystem`. The Swing GUI calls its methods directly in the same

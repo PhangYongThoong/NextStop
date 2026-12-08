@@ -53,6 +53,7 @@ public class Booking {
     public void setStatus(String status) { this.status = status; }
     public void setNextLeg(String nextLeg) { this.nextLeg = nextLeg == null ? "" : nextLeg; }
     public void setBusPlate(String busPlate) { this.busPlate = busPlate; }
+    public void setDropoffStopId(String stopId) { this.dropoffStopId = stopId; }
     public void setEtaMinutes(int etaMinutes) { this.etaMinutes = etaMinutes; }
     public void setNote(String note) { this.note = note == null ? "" : note; }
 
@@ -85,4 +86,24 @@ public class Booking {
     public void setBookedClock(double t) { bookedClock = t; }
     public double getBoardedClock() { return boardedClock; }
     public void setBoardedClock(double t) { boardedClock = t; }
+
+    // ---------- boarding check (not saved to file) ----------
+    // checkIn: "" = not checked in, LOCATION, CODE, SIM (simulated rider) or CONFIRMED (answered later)
+    private String checkIn = "";
+    private int distanceMetres = -1;      // last phone distance from the pickup, -1 = no location
+    private boolean unconfirmed = false;  // after a camera mismatch nobody could tell if this rider is on board
+    private String askType = "";          // "" or BOARD ("are you on the bus?") or DROP ("getting off at X?")
+    private long askDeadline = 0;
+
+    public String getCheckIn() { return checkIn; }
+    public void setCheckIn(String how) { checkIn = how; }
+    public boolean isCheckedIn() { return !checkIn.isEmpty(); }
+    public int getDistanceMetres() { return distanceMetres; }
+    public void setDistanceMetres(int m) { distanceMetres = m; }
+    public boolean isUnconfirmed() { return unconfirmed; }
+    public void setUnconfirmed(boolean u) { unconfirmed = u; }
+    public String getAskType() { return askType; }
+    public long getAskDeadline() { return askDeadline; }
+    public void ask(String type, long deadline) { askType = type; askDeadline = deadline; }
+    public void clearAsk() { askType = ""; askDeadline = 0; }
 }

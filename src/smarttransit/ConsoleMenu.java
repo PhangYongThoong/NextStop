@@ -109,6 +109,19 @@ public class ConsoleMenu {
                     System.out.println("Cannot cancel: " + e.getMessage());
                 }
                 break;
+            case 7:
+                printFleet();
+                try {
+                    System.out.print("Bus plate (on the bus): ");
+                    String plate = in.nextLine().trim();
+                    System.out.print("Drop-off stop ID: ");
+                    String drop = in.nextLine().trim();
+                    Booking ob = system.registerOnBoard(user.getUserId(), plate, drop);
+                    System.out.println("Thanks! " + system.describeBooking(ob));
+                } catch (InvalidInputException | InvalidStopSelectionException | DuplicateBookingException e) {
+                    System.out.println("Cannot register: " + e.getMessage());
+                }
+                break;
             case 6:
                 printStops();
                 try {

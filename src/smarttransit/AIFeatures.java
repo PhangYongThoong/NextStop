@@ -192,7 +192,17 @@ public class AIFeatures {
                         + "% full. Let it finish its drop-offs before taking new bookings.";
         }
 
-        // 3. efficiency
+        // 3. CCTV cross-check and demand forecast
+        for (int i = 0; i < system.getBusCount() && n < 3; i++) {
+            LoopBus b = system.getBus(i);
+            if (system.cctvMismatch(b))
+                tips[n++] = b.getPlateNumber() + ": camera count " + b.getCctvCount() + " does not match the boarding tally "
+                        + b.getTallyCount() + ". Ask the driver to check for riders without a booking.";
+        }
+        String[] forecast = system.demandForecast();
+        if (n < 3 && forecast.length > 0 && !forecast[0].startsWith("No peak")) tips[n++] = forecast[0];
+
+        // 4. efficiency
         if (n < 3)
             tips[n++] = "Dynamic routing has skipped " + system.getStopsSkipped() + " empty stop(s) so far" + String.format(" and shortcuts saved %.1f km", system.getKmSaved()) + ". Keep drivers on the STOP/SKIP queue.";
         if (n < 3)

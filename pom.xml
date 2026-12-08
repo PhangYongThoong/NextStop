@@ -9,7 +9,7 @@
     <artifactId>SmartTransitUM</artifactId>
     <version>1.0</version>
     <packaging>jar</packaging>
-    <name>NextStop4.6</name>
+    <name>NextStop6.4</name>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

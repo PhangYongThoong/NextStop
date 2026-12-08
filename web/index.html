@@ -120,12 +120,14 @@
             <button class="square-btn" id="compareBtn" type="button" data-i18n-aria="compare_btn">⚖️<small data-i18n="compare_short">Compare</small></button>
             <button class="btn-xl" id="bookBtn" data-i18n="book_shuttle">Book shuttle</button>
           </div>
+          <button class="link-btn" id="onboardLink" type="button" data-i18n="onb_link">🚌 Already on a bus without a booking?</button>
         </div>
       </div>
 
       <!-- Driver: Drive -->
       <div id="panel-drive" class="hidden stack">
         <div id="driveBanners" class="stack"></div>
+        <div class="full-sign hidden" id="fullSign"></div>
         <!-- 1. Next stop: one glance while driving -->
         <div class="next-card" id="nextCard">
           <div class="row"><div class="tiny" data-i18n="next_stop_label">Next stop</div><div class="spacer"></div>
@@ -142,14 +144,17 @@
             </div>
           </div>
           <div class="next-people" id="nextPeople"></div>
+          <div class="checking-note hidden" id="checkingNote"></div>
           <button class="btn-block btn-xl btn-green" id="nextBtn" data-i18n="next_btn">Drive to next required stop</button>
           <div class="muted small center hidden" id="nextHint"></div>
         </div>
-        <!-- 2. Boarded at this stop: mark a no-show -->
+        <!-- 2. Boarded at this stop: check-in ✓ / ⚠, bus code, camera check -->
         <div class="card here-card hidden" id="hereCard">
-          <h3 id="hereTitle"></h3>
-          <div class="muted small" data-i18n="noshow_desc">Everyone waiting boards automatically. Tap No-show for anyone who was not here.</div>
+          <div class="row"><h3 id="hereTitle" style="margin:0"></h3><div class="spacer"></div>
+            <div class="bus-code"><span data-i18n="bus_code">Bus code</span><b id="busCode">----</b></div></div>
+          <div class="muted small" data-i18n="checkin_desc">Passengers check in with their phone. No location? They type the bus code.</div>
           <div id="hereList"></div>
+          <div id="checkBox"></div>
         </div>
         <div class="row toggle-row">
           <div><h3 data-i18n="live_gps">Live GPS</h3><div class="muted small" id="gpsStatus" data-i18n="gps_off">Off. Turn on to show your bus moving on the map.</div></div>
@@ -157,17 +162,6 @@
           <label class="switch" style="margin:0"><input type="checkbox" id="gpsSwitch"><span></span></label>
         </div>
         <div id="busHead"></div>
-        <div class="card cam-card">
-          <div class="row"><div><h3 data-i18n="cam_title">AI passenger camera</h3>
-            <div class="muted small" data-i18n="cam_desc">Your phone's camera counts the people on the bus.</div></div></div>
-          <div class="cam-view hidden" id="camView"><video id="camVideo" playsinline muted></video><canvas id="camCanvas"></canvas></div>
-          <div class="cam-status" id="camStatus"></div>
-          <div class="row wrap" style="gap:8px">
-            <button class="btn-sm btn-primary" id="camBtn" data-i18n="cam_start">Start camera</button>
-            <label class="btn btn-sm btn-soft" style="margin:0;color:var(--text)"><span data-i18n="cam_photo">Test with a photo</span>
-              <input type="file" id="camPhoto" accept="image/*" hidden></label>
-          </div>
-        </div>
         <button class="btn-block btn-soft" id="shiftBtn"></button>
         <details class="fold"><summary><span data-i18n="stop_queue">Stop queue</span> <span class="muted" id="queueCount"></span></summary>
           <div id="queueList"></div></details>
@@ -186,6 +180,7 @@
       <div>• <span data-i18n="note1">Buses circulate continuously in both directions, 7:30 AM – 10:00 PM. There is no timetable: buses stop only where someone is waiting or getting off.</span></div>
       <div>• <span data-i18n="note2">No service on weekends (Saturday &amp; Sunday).</span></div>
       <div>• <span data-i18n-html="note3_html">No service during Friday prayer, <b>12:30 PM – 2:30 PM</b>.</span></div>
+      <div>• <span data-i18n-html="note4_html">Going off campus (KTM Angkasapuri, Pantai Permai, Bangsar South)? Take <b>RapidKL</b>: T789 runs between UM and Bangsar South / Pantai Hillpark.</span></div>
     </div>
     <div class="route-tabs" id="routeTabs"></div>
     <div class="card" id="routeCard"></div>
@@ -218,11 +213,29 @@
     </div>
   </div></section>
 
+  <section class="page hidden" id="page-camera"><div class="page-inner">
+    <h1 data-i18n="cam_title">AI passenger camera</h1>
+    <div class="card cam-card stack">
+      <div class="muted small" data-i18n="cam_desc">Your phone's camera counts the people on the bus.</div>
+      <div class="cam-view hidden" id="camView"><video id="camVideo" playsinline muted></video><canvas id="camCanvas"></canvas></div>
+      <div class="cam-status" id="camStatus"></div>
+      <div class="cctv-check hidden" id="cctvCheck"></div>
+      <div class="row wrap" style="gap:8px">
+        <button class="btn-sm btn-primary" id="camBtn" data-i18n="cam_start">Start camera</button>
+        <label class="btn btn-sm btn-soft" style="margin:0;color:var(--text)"><span data-i18n="cam_photo">Test with a photo</span>
+          <input type="file" id="camPhoto" accept="image/*" hidden></label>
+      </div>
+    </div>
+  </div></section>
+
   <section class="page hidden" id="page-dispatch"><div class="page-inner">
     <div class="page-head"><h1 data-i18n="dispatch">Dispatch</h1><div class="spacer"></div><button class="btn-sm btn-primary" id="addBusBtn" data-i18n="add_bus">＋ Add bus</button></div>
     <div id="liveBanners" class="stack"></div>
     <div class="kpis" id="kpis"></div>
     <div class="card stack" id="waitCard"></div>
+    <div class="card stack"><h2 data-i18n="forecast_title">Demand forecast</h2>
+      <div class="muted small" data-i18n="forecast_desc">From the booking history: peak hours, their busiest stops, and stops crowded right now.</div>
+      <div id="forecast" class="stack" style="gap:6px"></div></div>
     <div class="muted small" data-i18n="fleet_note">Every driver can add buses. You can only end the shift of, or remove, your own bus.</div>
     <div id="fleetList" class="stack"></div>
     <div class="card"><div class="tiny" style="margin-bottom:4px" data-i18n="waiting_pax">Waiting passengers</div><div id="waiting"></div></div>

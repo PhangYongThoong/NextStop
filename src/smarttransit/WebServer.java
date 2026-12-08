@@ -458,6 +458,7 @@ public class WebServer {
     private void passengerApi(HttpExchange ex, String path, String data, CampusUser user) throws Exception {
         String id = user.getUserId();
         if (path.equals("/api/passenger/booking")) {
+            system.tickChecks();
             Booking active = system.getActiveBooking(id);
             Booking latest = system.getLatestBooking(id);
             StringBuilder history = new StringBuilder("[");
@@ -477,17 +478,103 @@ public class WebServer {
         } else if (path.equals("/api/passenger/book")) {
             Booking bk = system.bookRide(id, param(data, "pickup"), param(data, "dropoff"));
             sendJson(ex, 200, "{\"booking\":" + bookingJson(bk) + "}");
+        } else if (path.equals("/api/passenger/walk")) {
+            // walking route from the phone's location to the pickup of a CONFIRMED booking (worked out in Java)
+            Booking bk = system.getActiveBooking(id);
+            if (bk == null || !Booking.CONFIRMED.equals(bk.getStatus())) {
+                sendJson(ex, 200, "{\"walk\":null}");
+                return;
+            }
+            double lat, lon;
+            try {
+                lat = Double.parseDouble(param(data, "lat"));
+                lon = Double.parseDouble(param(data, "lon"));
+            } catch (NumberFormatException e) {
+                throw new InvalidInputException("Invalid location.");
+            }
+            BusStop stop = system.findStop(bk.getPickupStopId());
+            double straight = TransitSystem.metresBetween(lat, lon, stop.getLatitude(), stop.getLongitude());
+            if (straight <= 40) {                         // already at the stop
+                sendJson(ex, 200, "{\"walk\":{\"atStop\":true,\"stop\":" + str(stop.getName()) + "}}");
+                return;
+            }
+            WalkRouter w = WalkRouter.route(lat, lon, stop.getLatitude(), stop.getLongitude());
+            StringBuilder pts = new StringBuilder("[");
+            double[][] p = w.getPoints();
+            for (int i = 0; i < p.length; i++) pts.append(i > 0 ? "," : "").append('[').append(p[i][0]).append(',').append(p[i][1]).append(']');
+            pts.append(']');
+            sendJson(ex, 200, "{\"walk\":{\"atStop\":false,\"stop\":" + str(stop.getName()) + ",\"metres\":"
+                    + Math.round(w.getMetres()) + ",\"minutes\":" + w.getMinutes() + ",\"onRoads\":" + w.isOnRoads()
+                    + ",\"points\":" + pts + "}}");
+        } else if (path.equals("/api/passenger/presence")) {
+            // the phone's location while the bus is at the pickup: within 50 m = checked in automatically
+            double lat, lon;
+            try {
+                lat = Double.parseDouble(param(data, "lat"));
+                lon = Double.parseDouble(param(data, "lon"));
+            } catch (NumberFormatException e) {
+                throw new InvalidInputException("Invalid location.");
+            }
+            Booking bk = system.reportPresence(id, lat, lon);
+            sendJson(ex, 200, "{\"booking\":" + (bk == null ? "null" : bookingJson(bk)) + "}");
+        } else if (path.equals("/api/passenger/checkin")) {
+            // a code from another bus means the passenger got on the wrong bus: offer to switch
+            Booking mine = system.getActiveBooking(id);
+            LoopBus coded = system.findBusByCode(param(data, "code"));
+            if (mine != null && coded != null && !coded.getPlateNumber().equalsIgnoreCase(mine.getBusPlate())) {
+                sendJson(ex, 200, "{\"wrongBus\":{\"plate\":" + str(coded.getPlateNumber()) + ",\"line\":"
+                        + str(coded.getRouteCode()) + "}}");
+                return;
+            }
+            Booking bk = system.checkIn(id, param(data, "lat"), param(data, "lon"), param(data, "code"));
+            sendJson(ex, 200, "{\"booking\":" + bookingJson(bk) + "}");
+        } else if (path.equals("/api/passenger/switch-bus")) {
+            Booking bk = system.switchBus(id, param(data, "code"), param(data, "plate"));
+            String[] adv = system.switchAdvice(bk);
+            StringBuilder a = new StringBuilder("{\"stay\":").append(adv.length > 0 ? adv[0] : "-1");
+            if (adv.length == 4) a.append(",\"stopId\":").append(str(adv[1])).append(",\"stop\":").append(str(system.stopName(adv[1])))
+                    .append(",\"via\":").append(adv[2]).append(",\"line\":").append(str(adv[3]));
+            sendJson(ex, 200, "{\"booking\":" + bookingJson(bk) + ",\"advice\":" + a.append('}') + "}");
+        } else if (path.equals("/api/passenger/get-off")) {
+            Booking bk = system.getOffAt(id, param(data, "stop"));
+            sendJson(ex, 200, "{\"booking\":" + bookingJson(bk) + "}");
+        } else if (path.equals("/api/passenger/confirm-drop")) {
+            Booking bk = system.confirmDropoff(id);
+            sendJson(ex, 200, "{\"booking\":" + bookingJson(bk) + "}");
+        } else if (path.equals("/api/passenger/onboard-stops")) {
+            // drop-off choices for a passenger already on a bus, in driving order (worked out in Java)
+            String[] ids = system.dropoffChoices(param(data, "plate"));
+            StringBuilder sb = new StringBuilder("{\"stops\":[");
+            for (int i = 0; i < ids.length; i++) {
+                if (i > 0) sb.append(',');
+                sb.append("{\"id\":").append(str(ids[i])).append(",\"name\":").append(str(system.stopName(ids[i]))).append('}');
+            }
+            sendJson(ex, 200, sb.append("]}").toString());
+        } else if (path.equals("/api/passenger/onboard")) {
+            Booking bk = system.registerOnBoard(id, param(data, "plate"), param(data, "dropoff"));
+            sendJson(ex, 200, "{\"booking\":" + bookingJson(bk) + "}");
         } else if (path.equals("/api/passenger/options")) {
             // A / B lines on the booking screen: worked out in Java, the website only shows them
             String p = param(data, "pickup"), d = param(data, "dropoff");
             String[][] rows = system.tripOptions(p, d);
-            StringBuilder sb = new StringBuilder("{\"options\":[");
+            // why the first (recommended) loop is better than the other one, for the green line
+            String advice = "null";
+            if (rows.length > 1 && rows[0][7].equals("1") && Integer.parseInt(rows[1][2]) >= 0) {
+                int w0 = Integer.parseInt(rows[0][2]), a0 = Integer.parseInt(rows[0][5]);
+                int w1 = Integer.parseInt(rows[1][2]), a1 = Integer.parseInt(rows[1][5]);
+                if (w0 > w1) advice = "{\"type\":\"wait\",\"w\":" + (w0 - w1) + ",\"s\":" + (a1 - a0) + "}";
+                else if (a0 > a1) advice = "{\"type\":\"sooner\",\"w\":" + (w1 - w0) + ",\"s\":" + (a0 - a1) + "}";
+                else advice = "{\"type\":\"both\"}";
+            }
+            StringBuilder sb = new StringBuilder("{\"advice\":" + advice + ",\"options\":[");
             for (int i = 0; i < rows.length; i++) {
                 ShuttleRoute line = system.findShuttleRoute(rows[i][0]);
                 Route ride = line == null ? null : system.loopPath(line, p, d);
                 if (i > 0) sb.append(',');
                 sb.append("{\"code\":").append(str(rows[i][0])).append(",\"hops\":").append(rows[i][1])
                   .append(",\"wait\":").append(rows[i][2]).append(",\"seats\":").append(rows[i][3])
+                  .append(",\"ride\":").append(rows[i][4]).append(",\"arrive\":").append(rows[i][5])
+                  .append(",\"plate\":").append(str(rows[i][6])).append(",\"best\":").append(rows[i][7].equals("1"))
                   .append(",\"path\":").append(ride == null ? "[]" : stopIdArray(ride)).append('}');
             }
             sendJson(ex, 200, sb.append("]}").toString());
@@ -512,6 +599,7 @@ public class WebServer {
     private void driverApi(HttpExchange ex, String path, String data, DriverUser driver) throws Exception {
         String plate = driver.getBusPlate();
         if (path.equals("/api/driver/queue")) {
+            system.tickChecks();
             LoopBus bus = system.findBus(plate);
             String[][] q = system.getDriverQueue(plate);
             StringBuilder sb = new StringBuilder();
@@ -542,13 +630,22 @@ public class WebServer {
                   .append(",\"km\":").append(r == null ? 0 : Math.round(r.getTotalKm() * 10) / 10.0)
                   .append(",\"min\":").append(system.etaMinutes(bus, r))
                   .append(",\"boarding\":").append(riderList(system.bookingsAt(plate, Booking.CONFIRMED, nextStop, true)))
-                  .append(",\"leaving\":").append(riderList(system.bookingsAt(plate, Booking.BOARDED, nextStop, false))).append('}');
+                  .append(",\"leaving\":").append(riderList(system.bookingsAt(plate, Booking.BOARDED, nextStop, false)))
+                  .append(",\"checking\":").append(system.checkingDropAt(bus, nextStop) != null).append('}');
             } else {
                 sb.append(",\"next\":null");
             }
-            // passengers who boarded at the stop the bus is at now (the driver can mark a no-show)
-            sb.append(",\"boardedHere\":").append(bus == null ? "[]"
-                    : riderList(system.bookingsAt(plate, Booking.BOARDED, bus.getCurrentStopId(), true)));
+            // passengers who boarded at the stop the bus is at now, with ✓ (checked in) or ⚠
+            sb.append(",\"boardedHere\":").append(bus == null ? "[]" : riderList(system.boardedHere(bus)));
+            // the bus code for passengers without location, and the camera check at this stop
+            if (bus != null) {
+                long left = Math.max(0, (bus.getCheckDeadline() - System.currentTimeMillis() + 999) / 1000);
+                sb.append(",\"busCode\":").append(str(system.busCode(bus)))
+                  .append(",\"check\":{\"phase\":").append(str(bus.getCheckPhase()))
+                  .append(",\"missing\":").append(bus.getCheckMissing())
+                  .append(",\"count\":").append(bus.getCheckCount())
+                  .append(",\"secondsLeft\":").append(left).append('}');
+            }
             // the road the bus drives through its queue, for the map (Dijkstra fills gaps between stops)
             String[] through = new String[q.length + 1];
             int tn = 0;
@@ -557,9 +654,9 @@ public class WebServer {
             sb.append(",\"drivePath\":").append(stopIdArray(system.roadPathThrough(through, tn)));
             sb.append(",\"stopName\":").append(str(bus == null ? "" : system.stopName(bus.getCurrentStopId()))).append('}');
             sendJson(ex, 200, sb.toString());
-        } else if (path.equals("/api/driver/noshow")) {
-            Booking bk = system.markNoShow(driver, param(data, "id"));
-            sendJson(ex, 200, "{\"booking\":" + str(bk.getBookingId()) + "}");
+        } else if (path.equals("/api/driver/noshow-all")) {
+            // one tap, only after the camera counted fewer people than booked
+            sendJson(ex, 200, "{\"count\":" + system.noShowSuspects(driver) + "}");
         } else if (path.equals("/api/driver/shortcut")) {
             sendJson(ex, 200, "{\"message\":" + str(system.answerShortcut(driver, param(data, "take").equals("1"))) + "}");
         } else if (path.equals("/api/driver/next")) {
@@ -747,7 +844,10 @@ public class WebServer {
                 + ",\"stopId\":" + str(b.getCurrentStopId())
                 + ",\"stopName\":" + str(system.stopName(b.getCurrentStopId()))
                 + ",\"lat\":" + lat + ",\"lon\":" + lon + ",\"gpsLive\":" + live
-                + ",\"activeBookings\":" + system.countActiveBookings(b.getPlateNumber()) + "}";
+                + ",\"activeBookings\":" + system.countActiveBookings(b.getPlateNumber())
+                + ",\"cctv\":" + (b.getCctvCount() < 0 ? "null" : "{\"camera\":" + b.getCctvCount() + ",\"tally\":"
+                        + b.getTallyCount() + ",\"diff\":" + b.getCctvDifference() + ",\"time\":" + str(b.getCctvTime())
+                        + ",\"mismatch\":" + system.cctvMismatch(b) + "}") + "}";
     }
 
     private String bookingJson(Booking bk) {
@@ -773,8 +873,17 @@ public class WebServer {
                 + ",\"route\":" + route + ",\"routeKm\":" + (r == null ? 0 : Math.round(r.getTotalKm() * 10) / 10.0)
                 + ",\"routeMin\":" + system.etaMinutes(bus, r) + ",\"stopsAway\":" + stopsAway(bk, bus)
                 + ",\"lines\":" + str(system.routesServing(bk.getPickupStopId(), bk.getDropoffStopId()))
+                + ",\"checkIn\":" + str(bk.getCheckIn()) + ",\"canCheckIn\":" + system.checkInOpen(bk)
+                + ",\"otherBus\":" + otherBusJson(system.otherBusAtPickup(bk))
+                + ",\"unconfirmed\":" + bk.isUnconfirmed() + ",\"ask\":" + str(bk.getAskType())
+                + ",\"askLeft\":" + Math.max(0, (bk.getAskDeadline() - System.currentTimeMillis() + 999) / 1000)
                 + ",\"next\":" + legJson(system.findBooking(bk.getNextLeg()))
                 + ",\"prev\":" + legJson(system.previousLeg(bk)) + "}";
+    }
+
+    /** {"plate":..., "line":...} of a bus that is not the passenger's, or null. */
+    private String otherBusJson(LoopBus b) {
+        return b == null ? "null" : "{\"plate\":" + str(b.getPlateNumber()) + ",\"line\":" + str(b.getRouteCode()) + "}";
     }
 
     /** [{"id":"BK1002","name":"Ahmad"}, ...]: booking ID and first name only, for the driver's boarding list. */
@@ -784,7 +893,9 @@ public class WebServer {
             CampusUser u = system.findUser(list[i].getPassengerId());
             String first = u == null ? list[i].getPassengerId() : u.getName().split(" ")[0];
             if (i > 0) sb.append(',');
-            sb.append("{\"id\":").append(str(list[i].getBookingId())).append(",\"name\":").append(str(first)).append('}');
+            sb.append("{\"id\":").append(str(list[i].getBookingId())).append(",\"name\":").append(str(first))
+              .append(",\"checkIn\":").append(str(list[i].getCheckIn()))
+              .append(",\"metres\":").append(list[i].getDistanceMetres()).append('}');
         }
         return sb.append(']').toString();
     }
@@ -836,7 +947,8 @@ public class WebServer {
                 + ",\"savedKm\":" + Math.round((along.getTotalKm() - shortWay.getTotalKm()) * 10) / 10.0
                 + ",\"savedMin\":" + Math.max(0, system.etaMinutes(bus, along) - system.etaMinutes(bus, shortWay))
                 + ",\"skips\":" + along.getStopsPassed()
-                + ",\"via\":" + viaJson(shortWay) + "}";
+                + ",\"via\":" + viaJson(shortWay)
+                + ",\"shortPath\":" + stopIdArray(shortWay) + ",\"routePath\":" + stopIdArray(along) + "}";
     }
 
     /** Names of the stops a path passes (not the first or last), as a JSON array. */
@@ -910,6 +1022,7 @@ public class WebServer {
           .append(",\"isFriday\":").append(clock.getDayOfWeek() == java.time.DayOfWeek.FRIDAY)
           .append(",\"clock\":").append(str(clock.toString().substring(0, 16))).append('}');
         double fuel = system.getFuelSaved();
+        sb.append(",\"forecast\":").append(stringArray(system.demandForecast()));
         sb.append(",\"stats\":{\"stopsSkipped\":").append(system.getStopsSkipped())
           .append(",\"kmSaved\":").append(Math.round(system.getKmSaved() * 10) / 10.0)
           .append(",\"avgWait\":").append(Math.round(system.getAverageWait() * 10) / 10.0)

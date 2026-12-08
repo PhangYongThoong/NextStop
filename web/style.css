@@ -239,7 +239,7 @@ html[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg
 .bus-marker.full { background: var(--red) !important; }
 .bus-marker.off { background: #64748b !important; opacity: .8; }
 .bus-marker.dimmed { opacity: .18; filter: grayscale(1); }
-.bus-marker.mine { outline: 3px solid #f59e0b; outline-offset: 1px; }
+.bus-marker.mine { outline: 3px solid #111827; outline-offset: 1px; }
 .bus-marker.live::after { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #4ade80; margin-left: 5px; vertical-align: 1px; animation: pulse 1.4s infinite; }
 @keyframes pulse { 50% { opacity: .2; } }
 
@@ -494,3 +494,60 @@ html[data-theme="dark"] .role-switch button.on { background: var(--primary-soft)
            max-height: calc(100vh - 100px) !important; max-height: calc(100dvh - 100px) !important; }
   .sheet-body { padding-top: 14px; }
 }
+
+/* CCTV cross-check line on the driver's camera card */
+.cctv-check { margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 13px; font-weight: 600; }
+.cctv-check.ok { background: var(--green-soft); color: var(--green); }
+.cctv-check.warn { background: var(--amber-soft); color: var(--text); border: 1px solid var(--amber); }
+
+/* a bus at the same stop as the user's own bus is drawn just below it, so both stay visible */
+.bus-marker.nudge { transform: translate(-50%, calc(-50% + 30px)); }
+.bus-dot.nudge { transform: translate(-50%, calc(-50% + 30px)); }
+
+/* buses as small points on the map; tap one to open its label */
+.bus-dot { display: flex; align-items: center; justify-content: center; position: relative; transform: translate(-50%, -50%);
+  width: 26px; height: 26px; border-radius: 8px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); cursor: pointer; }
+.bus-dot.full { background: var(--red) !important; }
+.bus-dot.off { background: #64748b !important; opacity: .8; }
+.bus-dot.dimmed { opacity: .18; filter: grayscale(1); }
+.bus-dot.mine { width: 32px; height: 32px; box-shadow: 0 0 0 3px #111827, 0 2px 8px rgba(0,0,0,.4); }
+.bus-dot.mine svg { width: 18px; height: 18px; }
+.bus-dot.live { animation: pulse 1.4s infinite; }
+.bus-marker { cursor: pointer; }
+
+/* "Are you on a bus?" question */
+.onb-icon { font-size: 44px; text-align: center; margin: 4px 0 6px; }
+.link-btn { background: none; border: 0; padding: 4px 0; color: var(--primary); font-weight: 700; font-size: 13.5px; cursor: pointer; text-align: left; }
+
+/* F: big FULL sign on the driver's Drive tab */
+.full-sign { background: var(--red); color: #fff; border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.full-sign b { font-size: 18px; letter-spacing: .02em; }
+.full-sign span { font-size: 13px; opacity: .95; }
+
+/* trip pins and walking label */
+.trip-pin { filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+.leaflet-tooltip.walk-label { background: #1a73e8; color: #fff; border: 0; border-radius: 10px; font-weight: 800; padding: 4px 9px; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+.leaflet-tooltip.walk-label::before { display: none; }
+
+/* boarding check */
+.bus-code { text-align: center; background: #111827; color: #fff; border-radius: 10px; padding: 4px 10px; line-height: 1.1; }
+.bus-code span { display: block; font-size: 10px; opacity: .75; text-transform: uppercase; letter-spacing: .5px; }
+.bus-code b { font-size: 22px; letter-spacing: 3px; }
+.here-name.ok { color: var(--green); }
+.here-name.warn { color: var(--amber); }
+.warn-text { color: var(--amber); font-weight: 700; }
+.check-box { margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; font-weight: 600; }
+.check-box.green { background: var(--green-soft); color: var(--green); }
+.check-box.amber { background: var(--amber-soft); color: var(--amber); }
+.check-box.red { background: var(--red-soft); color: var(--red); }
+.check-box.grey { background: var(--soft); color: var(--text); }
+.checking-note { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--amber-soft); color: var(--amber); font-weight: 700; font-size: 13.5px; }
+
+/* A / B options: the recommended bus */
+.opt-row.best { background: var(--green-soft); border-radius: 10px; padding: 6px 8px; margin: -2px -8px; }
+.opt-best { color: var(--green); font-weight: 800; margin-top: 2px; }
+
+/* wrong bus */
+.banner.wrong-bus { border: 2px solid var(--red); margin-bottom: 10px; }
+.wb-title { font-size: 15px; font-weight: 800; margin-bottom: 3px; }
+.wb-hint { opacity: .85; margin-top: 3px; }

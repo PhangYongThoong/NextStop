@@ -19,6 +19,7 @@ let lastTicket = null;                    // last booking seen, for arrival aler
 let alerted = {};                         // booking id -> alert already given
 let audioCtx = null;
 let myBus = null;                         // driver's own bus from the last update
+let lastQueue = null;                     // driver's last /api/driver/queue reply (for the shortcut preview)
 let loginRole = 'PASSENGER';              // chosen with the Passenger / Driver switch on the login page
 const DEMO_ACCOUNTS = { PASSENGER: { id: 'P01', pw: 'pass123' }, DRIVER: { id: 'D02', pw: 'drive123' } };
 
@@ -31,6 +32,7 @@ const TABS = {
   ],
   DRIVER: [
     { id: 'drive', key: 'tab_drive', ico: '🛑', map: true },
+    { id: 'camera', key: 'tab_camera', ico: '📷' },
     { id: 'dispatch', key: 'tab_dispatch', ico: '📊' },
     { id: 'schedule', key: 'tab_schedule', ico: '🕒' }
   ]
@@ -89,6 +91,8 @@ function onLangChange() {
 }
 
 function showLogin() {
+  onboardAsked = false;                      // ask again after the next log-in
+  stopWalk();
   $('#appView').classList.add('hidden');
   $('#loginView').classList.remove('hidden');
   // always come back to the normal log-in form (not sign-up or reset)
@@ -271,7 +275,17 @@ async function poll() {
     else { await refreshDriver(); await refreshFleet(); }
     if (currentTab === 'schedule') renderSchedule(false);
     liveMap.update(state, { myPlate: myPlate() });
-    liveMap.showRoute(mapPath, mapColor);
+    // driver: while a shortcut is offered, show it in green next to the normal route (instead of the usual highlight)
+    const offer = me.role === 'DRIVER' && lastQueue && lastQueue.next && myBus && myBus.status === 'ACTIVE' ? lastQueue.next.offer : null;
+    liveMap.showRoute(offer ? null : mapPath, mapColor);
+    if (me.role === 'PASSENGER') {
+      // 📍 pickup and drop-off pins: the booked trip, or the trip being chosen
+      const bk = lastActive;
+      if (bk && bk.status !== 'WAITING') liveMap.showTripPins(bk.pickupId, bk.dropoffId, routeColor(bk.line));
+      else liveMap.showTripPins(pickupId, dropoffId, mapColor);
+      liveMap.showWalk(walkHere, walkData);
+    }
+    liveMap.showShortcut(offer ? offer.routePath : null, offer ? offer.shortPath : null);
     fridayToast();
   } catch (err) {
     if (err.status === 0) toast(t('server_unreachable'));
@@ -409,6 +423,7 @@ function wirePassenger() {
     btn.disabled = false;
   };
   $('#compareBtn').onclick = compareDialog;
+  $('#onboardLink').onclick = () => askOnBoard(true);
   $('#nearBtn').onclick = () => {
     if (!navigator.geolocation) return showError({ title: t('no_gps'), message: t('no_gps_msg') });
     if (!window.isSecureContext) return showError({ title: t('loc_https'), message: t('loc_https_msg') });
@@ -441,14 +456,15 @@ async function renderRouteHint() {
   mapPath = null; mapColor = null;
   if (p === d) html = `<div class="banner">${esc(t('same_stop'))}</div>`;
   else {
-    let opts = [];
-    try { opts = (await Api.call('/api/passenger/options', { pickup: p, dropoff: d })).options; } catch (e) { return; }
+    let opts = [], advice = null;
+    try { const r = await Api.call('/api/passenger/options', { pickup: p, dropoff: d }); opts = r.options; advice = r.advice; } catch (e) { return; }
     if (my !== hintRequest) return;            // the stops changed while waiting: a newer answer is coming
     if (!opts.length) html = `<div class="banner">${esc(t('no_route'))}</div>`;
     else {
-      html = `<div class="stack" style="gap:6px">${opts.map((o, i) => `<div class="row" style="gap:8px;align-items:flex-start">${routeBadge(o.code)}
-      <span class="small" style="flex:1"><b>${esc(o.wait < 0 ? t('no_bus_now') : o.wait === 0 ? t('bus_at_stop') : t('next_bus_in', { min: o.wait }))}</b>${o.wait < 0 ? '' : ' · ' + esc(o.seats > 0 ? t('seats_free', { n: o.seats }) : t('bus_full'))}
-      · ${esc(t(o.hops === 1 ? 'one_stop_ride' : 'n_stops_ride', { n: o.hops }))}${i === 0 && opts.length > 1 ? ' · ' + esc(t('shorter_ride')) : ''}</span></div>`).join('')}</div>`;
+      // each loop: when its bus comes and when you arrive (Java), the recommended one first
+      html = `<div class="stack" style="gap:6px">${opts.map(o => `<div class="row opt-row${o.best && opts.length > 1 ? ' best' : ''}" style="gap:8px;align-items:flex-start">${routeBadge(o.code)}
+      <span class="small" style="flex:1"><b>${esc(o.wait < 0 ? t('no_bus_now') : o.wait === 0 ? t('bus_at_stop') : t('next_bus_in', { min: o.wait }))}</b>${o.arrive < 0 ? '' : ' · ' + esc(t('arrive_in', { min: o.arrive }))}${o.wait < 0 ? '' : ' · ' + esc(o.seats > 0 ? t('seats_free', { n: o.seats }) : t('bus_full'))}
+      ${o.best && opts.length > 1 ? `<div class="opt-best">✅ ${esc(t('opt_' + (advice ? advice.type : 'both'), advice || {}))}</div>` : ''}</span></div>`).join('')}</div>`;
       mapPath = opts[0].path;
       mapColor = routeColor(opts[0].code);
     }
@@ -457,9 +473,17 @@ async function renderRouteHint() {
   if (me && me.role === 'PASSENGER' && !me._hasTrip && liveMap) liveMap.showRoute(mapPath, mapColor);
 }
 
+let lastActive = null;   // passenger's active booking from the last update
 async function refreshPassenger() {
   const r = await Api.call('/api/passenger/booking');
   const bk = r.active;
+  lastActive = bk;
+  trackWalk(bk);
+  // every log-in (and every time the site is opened): no active booking -> ask whether they are already on a bus
+  if (!onboardAsked) {
+    onboardAsked = true;
+    if (!bk) askOnBoard(false);
+  }
   me._hasTrip = !!bk;
   me._bookingPlate = bk && bk.status !== 'WAITING' ? bk.plate : null;
   if (bk) {
@@ -467,11 +491,18 @@ async function refreshPassenger() {
     mapColor = routeColor(bk.line || (bk.lines || '').split(',')[0].trim());
   }
   arrivalAlert(bk);
+  if (bk && bk.otherBus && wrongBusBuzzed !== bk.otherBus.plate) { wrongBusBuzzed = bk.otherBus.plate; vibrate(); }
+  reportPresence(bk);
+  askChecks(bk);
 
   if (changed('rideBanners', state.service)) $('#rideBanners').innerHTML = serviceBanners(state.service);
 
   if (changed('ticket', [bk, r.latest && r.latest.id, r.latest && r.latest.status])) {
-    $('#ticketArea').innerHTML = bk ? ticketHtml(bk) : lastTripHtml(r.latest);
+    $('#ticketArea').innerHTML = bk ? notYourBusHtml(bk) + ticketHtml(bk) + '<div id="checkinBox" style="margin-top:10px"></div>'
+        + differentBusLinkHtml(bk) + '<div id="walkInfo" style="margin-top:10px"></div>' : lastTripHtml(r.latest);
+    lastKeys.checkin = '';
+    $$('#ticketArea [data-switch]').forEach(b => b.onclick = () => switchBusDialog(bk));
+    renderWalkInfo();
     $('#bookArea').classList.toggle('hidden', !!bk);
     const cancel = $('#cancelBtn');
     if (cancel) cancel.onclick = cancelBooking;
@@ -481,6 +512,8 @@ async function refreshPassenger() {
     updateMapPadding();
   }
 
+
+  renderCheckIn(bk);
 
   if (changed('trips', r.history)) {
     $('#tripList').innerHTML = r.history.length ? r.history.map(x => `
@@ -559,6 +592,8 @@ function waitingTicketHtml(bk) {
 
 function lastTripHtml(latest) {
   if (!latest) return '';
+  // only today's last trip (older trips, e.g. the demo history, are in the Trips tab)
+  if (state && latest.createdAt && latest.createdAt.slice(0, 10) !== state.service.clock.slice(0, 10)) return '';
   if (latest.status === 'COMPLETED') return `<div class="banner green"><span class="em">✅</span><div>${esc(t('trip_done', { id: latest.id, stop: latest.dropoffName }))}</div></div>`;
   if (latest.status === 'CANCELLED') return `<div class="banner"><span class="em">↩</span><div>${esc(t('trip_cancelled', { id: latest.id }))}</div></div>`;
   if (latest.status === 'NO_SHOW') return `<div class="banner red"><span class="em">⏱</span><div>${esc(t('noshow_ticket', { id: latest.id, plate: latest.plate, stop: latest.pickupName }))}</div></div>`;
@@ -637,6 +672,299 @@ async function askAI(text) {
   page.scrollTop = page.scrollHeight;
 }
 
+// ======================= Boarding check (driver) =======================
+
+/** The camera check at this stop, as Java reports it: MATCH, ASK (30 s), READY (one tap), UNCONFIRMED, DONE. */
+function checkBoxHtml(c) {
+  if (!c || !c.phase) return '';
+  if (c.phase === 'MATCH') return c.missing > 0
+    ? `<div class="check-box grey">📷 ${esc(t('check_camera_error', { n: c.missing }))}</div>`
+    : `<div class="check-box green">📷 ${esc(t('check_match'))}</div>`;
+  if (c.phase === 'ASK') return `<div class="check-box amber">⏳ ${esc(t('check_ask', { n: c.missing, k: c.count, s: c.secondsLeft }))}</div>`;
+  if (c.phase === 'READY') return `<div class="check-box red"><div>❗ ${esc(t('check_ready', { n: c.missing, k: c.count }))}</div>
+      <button class="btn-block btn-danger-soft" id="noshowAllBtn" style="margin-top:8px">${esc(t('noshow_all_btn', { k: c.count }))}</button></div>`;
+  if (c.phase === 'UNCONFIRMED') return `<div class="check-box grey">❔ ${esc(t('check_unconfirmed', { n: c.missing, k: c.count }))}</div>`;
+  if (c.phase === 'DONE') return `<div class="check-box grey">✔ ${esc(t('noshow_all_done', { n: c.count }))}</div>`;
+  return '';
+}
+
+// ======================= Check-in (passenger) =======================
+
+let presenceAt = 0, boardAsked = '', dropAsked = '', askOpen = null;   // askOpen = {type, close} of the open question
+
+/** Check-in box under the ticket while the bus is at the pickup: ✓ checked in, or "I'm on the bus". */
+function renderCheckIn(bk) {
+  const box = $('#checkinBox');
+  if (!box) return;
+  if (!changed('checkin', [bk && bk.id, bk && bk.canCheckIn, bk && bk.checkIn, bk && bk.unconfirmed])) return;
+  if (!bk || bk.status !== 'BOARDED') { box.innerHTML = ''; return; }
+  if (bk.checkIn) { box.innerHTML = `<div class="banner green"><span class="em">✓</span><div>${esc(t('checked_in'))}</div></div>`; return; }
+  if (!bk.canCheckIn) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="banner amber"><span class="em">🚌</span><div>${esc(t('checkin_prompt', { stop: bk.pickupName }))}</div></div>
+    <button class="btn-block btn-xl btn-green" id="checkinBtn" style="margin-top:8px">${esc(t('checkin_btn'))}</button>`;
+  $('#checkinBtn').onclick = () => checkInNow();
+}
+
+/** "I'm on the bus": with location Java checks the distance; without it the passenger types the bus code. */
+function checkInNow() {
+  const byCode = () => formDialog(t('code_title'), `
+      <p class="muted" style="margin:0 0 10px">${esc(t('code_why'))}</p>
+      <input id="codeIn" inputmode="numeric" maxlength="4" placeholder="1234" style="font-size:28px;text-align:center;letter-spacing:8px">
+      <div id="codeMsg"></div>
+      <div class="actions"><button class="btn-green" id="codeGo">${esc(t('checkin_btn'))}</button></div>`, (el, close) => {
+    $('#codeGo', el).onclick = async () => {
+      try {
+        const code = $('#codeIn', el).value;
+        const r = await Api.call('/api/passenger/checkin', { code });
+        close();
+        if (r.wrongBus) { wrongCodeDialog(r.wrongBus, code); return; }
+        toast(t('checked_in')); lastKeys = {}; poll();
+      } catch (err) { $('#codeMsg', el).innerHTML = `<div class="banner red">${esc(err.message)}</div>`; }
+    };
+  });
+  if (!navigator.geolocation || !window.isSecureContext) { byCode(); return; }
+  navigator.geolocation.getCurrentPosition(async pos => {
+    try {
+      await Api.call('/api/passenger/checkin', { lat: pos.coords.latitude, lon: pos.coords.longitude });
+      toast(t('checked_in')); lastKeys = {}; poll();
+    } catch (err) { showError(err); }             // "You seem to be 600 m from KK9": stays ⚠
+  }, () => byCode(), { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 });
+}
+
+/** While the bus is at the pickup, the phone's location is sent so Java can check in automatically (50 m). */
+function reportPresence(bk) {
+  if (!bk || !bk.canCheckIn || !navigator.geolocation || !window.isSecureContext) return;
+  if (Date.now() - presenceAt < 8000) return;
+  presenceAt = Date.now();
+  navigator.geolocation.getCurrentPosition(pos => {
+    Api.call('/api/passenger/presence', { lat: pos.coords.latitude, lon: pos.coords.longitude }).catch(() => {});
+  }, () => {}, { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 });
+}
+
+/** The 30-second questions from Java: BOARD (camera counted fewer) and DROP (unconfirmed rider). */
+function askChecks(bk) {
+  // the question ended (answered, timed out or no booking any more): close it
+  if (askOpen && (!bk || bk.ask !== askOpen.type || (askOpen.type === 'BOARD' && bk.checkIn))) { askOpen.close(); askOpen = null; }
+  if (!bk) return;
+  const key = bk.id + bk.ask;
+  if (bk.ask === 'BOARD' && !bk.checkIn && boardAsked !== key) {
+    boardAsked = key;
+    vibrate();
+    formDialog(t('ask_board_title'), `
+      <div class="onb-icon">🚌</div>
+      <p style="text-align:center;margin:0 0 12px">${esc(t('ask_board_text', { stop: bk.pickupName, s: bk.askLeft }))}</p>
+      <button class="btn-block btn-xl btn-green" id="askBoardYes">${esc(t('checkin_btn'))}</button>`, (el, close) => {
+      askOpen = { type: 'BOARD', close };
+      $('#askBoardYes', el).onclick = () => { close(); askOpen = null; checkInNow(); };
+    });
+  }
+  if (bk.ask === 'DROP' && dropAsked !== key) {
+    dropAsked = key;
+    vibrate();
+    formDialog(t('ask_drop_title'), `
+      <div class="onb-icon">🛑</div>
+      <p style="text-align:center;margin:0 0 12px">${esc(t('ask_drop_text', { stop: bk.dropoffName, s: bk.askLeft }))}</p>
+      <button class="btn-block btn-xl btn-green" id="askDropYes">${esc(t('ask_drop_yes', { stop: bk.dropoffName }))}</button>`, (el, close) => {
+      askOpen = { type: 'DROP', close };
+      $('#askDropYes', el).onclick = async () => {
+        try { await Api.call('/api/passenger/confirm-drop'); close(); askOpen = null; toast(t('drop_confirmed', { stop: bk.dropoffName })); lastKeys = {}; poll(); }
+        catch (err) { close(); showError(err); }
+      };
+    });
+  }
+}
+
+function vibrate() { try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* not supported */ } }
+
+// ======================= Wrong bus (passenger) =======================
+
+let wrongBusBuzzed = '';
+
+/** Red warning while another bus is at the pickup and the passenger's own bus is not (Java decides). */
+function notYourBusHtml(bk) {
+  const o = bk.otherBus;
+  if (!o) return '';
+  const eta = bk.liveEta >= 0 ? t('wb_eta', { min: bk.liveEta }) : '';
+  return `<div class="banner red wrong-bus"><span class="em">🚫</span><div>
+      <div class="wb-title">${esc(t('wb_title', { plate: o.plate, stop: bk.pickupName }))}</div>
+      <div>${esc(t('wb_yours', { plate: bk.plate }))} ${routeBadge(bk.line)}${eta ? ', ' + esc(eta) : ''}. ${esc(t('wb_wait'))}</div>
+      <div class="wb-hint">${esc(t('wb_check_plate'))}</div>
+      <button class="btn-sm btn-soft" data-switch style="margin-top:8px">${esc(t('wb_got_on', { plate: o.plate }))}</button></div></div>`;
+}
+
+/** "🔄 I got on a different bus" under the ticket, while waiting or not yet checked in. */
+function differentBusLinkHtml(bk) {
+  const show = bk.status === 'CONFIRMED' || (bk.status === 'BOARDED' && !bk.checkIn);
+  return show ? `<button class="link-btn" data-switch type="button" style="margin-top:8px">${esc(t('wb_link'))}</button>` : '';
+}
+
+/** The code typed at check-in belongs to another bus. */
+function wrongCodeDialog(bus, code) {
+  formDialog(t('wb_code_title'), `
+    <div class="onb-icon">⚠️</div>
+    <p style="text-align:center;margin:0 0 12px">${esc(t('wb_code_text', { plate: bus.plate, mine: lastActive ? lastActive.plate : '' }))}</p>
+    <div class="stack" style="gap:8px">
+      <button class="btn-block btn-xl btn-green" id="wcYes">${esc(t('wb_yes_switch', { plate: bus.plate }))}</button>
+      <button class="btn-block btn-soft" id="wcNo">${esc(t('wb_no_wait'))}</button></div>`, (el, close) => {
+    $('#wcYes', el).onclick = () => { close(); doSwitch({ code }); };
+    $('#wcNo', el).onclick = close;
+  });
+}
+
+/** "Got on a different bus?": the bus code (proves which bus) or, if the screen cannot be seen, the plate. */
+function switchBusDialog(bk) {
+  const buses = state.buses.filter(b => b.status === 'ACTIVE' && b.plate !== bk.plate);
+  const first = bk.otherBus ? bk.otherBus.plate : '';
+  formDialog(t('wb_dlg_title'), `
+    <p class="muted" style="margin:0 0 10px">${esc(t('wb_dlg_text', { stop: bk.dropoffName }))}</p>
+    <label>${esc(t('wb_code_label'))}</label>
+    <input id="wbCode" inputmode="numeric" maxlength="4" placeholder="1234" style="font-size:28px;text-align:center;letter-spacing:8px">
+    <div class="muted small" style="text-align:center;margin:8px 0">${esc(t('or'))}</div>
+    <label>${esc(t('wb_choose'))}</label>
+    <select id="wbPlate"><option value="">${esc(t('onb_pick_bus'))}</option>${buses.map(b =>
+      `<option value="${esc(b.plate)}"${b.plate === first ? ' selected' : ''}>${esc(b.plate)} · ${esc(routeLabel(b.route))} · ${esc(t('at'))} ${esc(b.stopName)}</option>`).join('')}</select>
+    <div class="tiny muted" style="margin-top:4px">${esc(t('wb_plate_hint'))}</div>
+    <div id="wbMsg"></div>
+    <div class="actions"><button class="btn-soft" id="wbBack">${esc(t('back'))}</button><button class="btn-green" id="wbGo">${esc(t('wb_switch'))}</button></div>`, (el, close) => {
+    $('#wbBack', el).onclick = close;
+    $('#wbGo', el).onclick = async () => {
+      const code = $('#wbCode', el).value.trim(), plate = $('#wbPlate', el).value;
+      if (!code && !plate) { $('#wbMsg', el).innerHTML = `<div class="banner red">${esc(t('wb_need'))}</div>`; return; }
+      try { await doSwitch(code ? { code } : { plate }, true); close(); }
+      catch (err) { $('#wbMsg', el).innerHTML = `<div class="banner red">${esc(err.message)}</div>`; }
+    };
+  });
+}
+
+/** Java moves the booking to the bus they are on; then shows whether changing at the next stop is faster. */
+async function doSwitch(args, inDialog) {
+  let r;
+  try { r = await Api.call('/api/passenger/switch-bus', args); }
+  catch (err) { if (inDialog) throw err; showError(err); return; }
+  const nb = r.booking, a = r.advice;
+  lastKeys = {}; poll();
+  formDialog(t('wb_done_title', { plate: nb.plate }), `
+    <div class="onb-icon">✅</div>
+    <p style="text-align:center;margin:0 0 10px">${esc(t('wb_done_text', { plate: nb.plate, stop: nb.dropoffName }))} ${routeBadge(nb.line)}</p>
+    ${a.stopId ? `<div class="banner"><span class="em">⏱</span><div>${esc(t('wb_long', { min: a.stay, stop: nb.dropoffName }))}<br>${esc(t('wb_faster', { next: a.stop, line: routeLabel(a.line), min: a.via }))}</div></div>
+      <div class="stack" style="gap:8px;margin-top:12px">
+        <button class="btn-block btn-green" id="wdStay">${esc(t('wb_stay'))}</button>
+        <button class="btn-block btn-soft" id="wdOff">${esc(t('wb_get_off', { stop: a.stop }))}</button></div>`
+      : `<div class="banner green"><span class="em">🚌</span><div>${esc(t('wb_stay_eta', { min: a.stay, stop: nb.dropoffName }))}</div></div>
+      <div class="actions"><button class="btn-green" id="wdStay">${esc(t('ok'))}</button></div>`}`, (el, close) => {
+    $('#wdStay', el).onclick = close;
+    const off = $('#wdOff', el);
+    if (off) off.onclick = async () => {
+      try { await Api.call('/api/passenger/get-off', { stop: a.stopId }); close(); toast(t('wb_off_done', { stop: a.stop, line: routeLabel(a.line) })); lastKeys = {}; poll(); }
+      catch (err) { close(); showError(err); }
+    };
+  });
+}
+
+// ======================= Walking to the pickup =======================
+
+let walkWatch = null, walkHere = null, walkData = null, walkAsked = 0, walkAskedAt = null;
+
+/** Passengers always see a "you are here" dot (when the phone shares its location). While a booking is
+    CONFIRMED, Java also works out the walking route to the pickup (every 20 s or after moving 15 m). */
+function trackWalk(bk) {
+  if (!navigator.geolocation || !window.isSecureContext) return;
+  const confirmed = bk && bk.status === 'CONFIRMED';
+  if (!confirmed && walkData) { walkData = null; renderWalkInfo(); if (liveMap) liveMap.walkFitted = false; }
+  if (confirmed) requestWalk();               // e.g. just booked: show the route without waiting for a move
+  if (walkWatch !== null) return;
+  walkWatch = navigator.geolocation.watchPosition(pos => {
+    walkHere = { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: pos.coords.accuracy };
+    requestWalk();
+    if (liveMap) liveMap.showWalk(walkHere, walkData);
+  }, () => { walkWatch = null; }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+}
+
+/** Ask Java for the walking route when there is a confirmed booking (every 20 s or after moving 15 m). */
+async function requestWalk() {
+  if (!walkHere || !lastActive || lastActive.status !== 'CONFIRMED') { walkData = null; return; }
+  const moved = walkAskedAt ? metresBetween(walkHere.lat, walkHere.lon, walkAskedAt.lat, walkAskedAt.lon) : Infinity;
+  if (walkData && moved <= 15 && Date.now() - walkAsked <= 20000) return;
+  walkAsked = Date.now(); walkAskedAt = walkHere;
+  try { walkData = (await Api.call('/api/passenger/walk', { lat: walkHere.lat, lon: walkHere.lon })).walk; } catch (e) { /* keep the last route */ }
+  renderWalkInfo();
+  if (liveMap) liveMap.showWalk(walkHere, walkData);
+}
+
+/** Stop following the location (log-out). */
+function stopWalk() {
+  if (walkWatch !== null && navigator.geolocation) navigator.geolocation.clearWatch(walkWatch);
+  walkWatch = null; walkHere = null; walkData = null; walkAsked = 0; walkAskedAt = null;
+  if (liveMap) { liveMap.showWalk(null); liveMap.walkFitted = false; }
+}
+
+/** The walking line on the ticket: "🚶 4 min walk to PASUM (290 m)". */
+function renderWalkInfo() {
+  const box = $('#walkInfo');
+  if (!box) return;
+  if (!walkData) { box.innerHTML = ''; return; }
+  box.innerHTML = walkData.atStop
+    ? `<div class="banner green"><span class="em">📍</span><div>${esc(t('walk_at_stop', { stop: walkData.stop }))}</div></div>`
+    : `<div class="banner"><span class="em">🚶</span><div>${esc(t('walk_info', { min: walkData.minutes, stop: walkData.stop, m: walkData.metres }))}${walkData.onRoads ? '' : ' ' + esc(t('walk_estimate'))}</div></div>`;
+}
+
+// ======================= On board without a booking =======================
+
+let onboardAsked = false;   // the question is shown once each time the site is opened
+
+/** "Are you on a bus right now?" Yes: choose the bus and where you get off, so the bus does not
+    skip your stop or take a shortcut past it. Java checks everything (TransitSystem.registerOnBoard). */
+function askOnBoard(straightToForm) {
+  formDialog(t('onb_title'), `<div id="onbBody"></div>`, (el, close) => {
+    const body = $('#onbBody', el);
+    const question = () => {
+      body.innerHTML = `
+        <div class="onb-icon">🚌</div>
+        <p class="muted" style="text-align:center;margin:0 0 14px">${esc(t('onb_why'))}</p>
+        <div class="stack" style="gap:8px">
+          <button class="btn-block btn-xl btn-green" id="onbYes">${esc(t('onb_yes'))}</button>
+          <button class="btn-block btn-soft" id="onbNo">${esc(t('onb_no'))}</button>
+        </div>`;
+      $('#onbYes', el).onclick = form;
+      $('#onbNo', el).onclick = close;
+    };
+    const form = async () => {
+      const buses = state.buses.filter(b => b.status === 'ACTIVE');
+      body.innerHTML = `
+        <label>${esc(t('onb_bus'))}</label>
+        <select id="onbBus"><option value="">${esc(t('onb_pick_bus'))}</option>${buses.map(b =>
+          `<option value="${esc(b.plate)}">${esc(b.plate)} · ${esc(routeLabel(b.route))} · ${esc(t('at'))} ${esc(b.stopName)}</option>`).join('')}</select>
+        <div class="tiny muted" style="margin-top:4px">${esc(t('onb_plate_hint'))}</div>
+        <label>${esc(t('onb_drop'))}</label>
+        <select id="onbDrop" disabled><option value="">${esc(t('onb_pick_bus_first'))}</option></select>
+        <div id="onbMsg"></div>
+        <div class="actions"><button class="btn-soft" id="onbBack">${esc(t('back'))}</button><button class="btn-green" id="onbGo" disabled>${esc(t('onb_confirm'))}</button></div>`;
+      $('#onbBack', el).onclick = straightToForm ? close : question;
+      $('#onbBus', el).onchange = async e => {
+        const drop = $('#onbDrop', el), go = $('#onbGo', el);
+        go.disabled = true; drop.disabled = true;
+        if (!e.target.value) { drop.innerHTML = `<option value="">${esc(t('onb_pick_bus_first'))}</option>`; return; }
+        try {
+          const r = await Api.call('/api/passenger/onboard-stops', { plate: e.target.value });   // stops ahead, from Java
+          drop.innerHTML = `<option value="">${esc(t('onb_pick_drop'))}</option>` + r.stops.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+          drop.disabled = false;
+        } catch (err) { $('#onbMsg', el).innerHTML = `<div class="banner">${esc(err.message)}</div>`; }
+      };
+      $('#onbDrop', el).onchange = e => { $('#onbGo', el).disabled = !e.target.value; };
+      $('#onbGo', el).onclick = async () => {
+        try {
+          const r = await Api.call('/api/passenger/onboard', { plate: $('#onbBus', el).value, dropoff: $('#onbDrop', el).value });
+          close();
+          toast(t('onb_done', { stop: r.booking.dropoffName }));
+          lastKeys = {};
+          poll();
+        } catch (err) { $('#onbMsg', el).innerHTML = `<div class="banner">${esc(err.message)}</div>`; }
+      };
+    };
+    if (straightToForm) form(); else question();
+  });
+}
+
 // ======================= Compare Nearby Stops =======================
 
 /** A student between two stops enters the walking time to each; the server works out which stop
@@ -703,7 +1031,7 @@ function renderSchedule(force) {
   const color = routeColor(r.code);
   const meta = r.buses ? t('loop_meta', { km: r.lapKm, n: r.buses, every: r.headway }) : t('loop_meta_none', { km: r.lapKm });
   $('#routeCard').innerHTML = `
-    <div class="row"><span class="route-badge" style="background:${color};font-size:15px;height:28px;min-width:40px">${esc(r.code)}</span>
+    <div class="row"><span class="route-badge" style="background:${color};color:${routeTextColor(r.code)};font-size:15px;height:28px;min-width:40px">${esc(r.code)}</span>
       <div><h2>${esc(routeLabel(r.code) + ' · ' + loopVia(r.code))}</h2><div class="small muted">${esc(meta)}</div></div></div>
     <div class="tiny" style="margin:16px 0 8px">${esc(t('loop_stops'))}</div>
     <ul class="timeline" style="--line:${color}">${r.stops.concat([r.stops[0]]).map((id, i, a) => {
@@ -776,13 +1104,11 @@ function wireDriver() {
     }
     else if (window.speechSynthesis) speechSynthesis.cancel();
   };
-  $('#hereList').onclick = async e => {
-    const btn = e.target.closest('button[data-noshow]');
-    if (!btn) return;
-    if (!(await confirmDialog(t('noshow_q', { name: btn.dataset.name }), t('noshow_msg'), t('noshow_btn')))) return;
+  $('#checkBox').onclick = async e => {
+    if (!e.target.closest('#noshowAllBtn')) return;
     try {
-      await Api.call('/api/driver/noshow', { id: btn.dataset.noshow });
-      toast(t('noshow_done', { name: btn.dataset.name }));
+      const r = await Api.call('/api/driver/noshow-all');
+      toast(t('noshow_all_done', { n: r.count }));
       lastKeys.here = '';
       poll();
     } catch (err) { showError(err); }
@@ -803,8 +1129,20 @@ function wireDriver() {
 
 async function refreshDriver() {
   const r = await Api.call('/api/driver/queue');
+  lastQueue = r;
   const b = r.bus;
   myBus = b;
+  // CCTV cross-check: last camera count against the boarding tally
+  const cc = b && b.cctv, box = $('#cctvCheck');
+  if (box) {
+    box.classList.toggle('hidden', !cc);
+    if (cc) {
+      box.className = 'cctv-check ' + (cc.mismatch ? 'warn' : 'ok');
+      box.textContent = cc.mismatch
+        ? t(cc.diff > 0 ? 'cctv_more' : 'cctv_fewer', { cam: cc.camera, tally: cc.tally, n: Math.abs(cc.diff), time: cc.time })
+        : t('cctv_ok', { cam: cc.camera, tally: cc.tally, time: cc.time });
+    }
+  }
   $('#shiftBtn').classList.toggle('hidden', !b);
   if (b) $('#shiftBtn').textContent = b.status === 'ACTIVE' ? t('shift_end') : t('shift_start');
   if (changed('driveBanners', state.service)) $('#driveBanners').innerHTML = serviceBanners(state.service);
@@ -813,6 +1151,10 @@ async function refreshDriver() {
     $('#queueList').innerHTML = '';
     return;
   }
+  // F: a full bus only lets booked passengers on (the driver keeps the door closed for anyone else)
+  const fullSign = $('#fullSign');
+  fullSign.classList.toggle('hidden', !(b.full && b.status === 'ACTIVE'));
+  fullSign.innerHTML = `<b>${esc(t('full_sign_title'))}</b><span>${esc(t('full_sign_text', { onboard: b.onboard, reserved: b.reserved, cap: b.capacity }))}</span>`;
   if (changed('busHead', b)) {
     $('#busHead').innerHTML = `
       <div class="row"><div><div class="tiny">${esc(t('route_at', { route: routeLabel(b.route) + ' · ' + towardsFrom(b.route, b.stopId) + (b.type === 'EXPRESS' ? ' · ' + t('express') : ''), stop: b.stopName }))}</div><div class="plate-big">${esc(b.plate)}</div></div>
@@ -839,24 +1181,30 @@ async function refreshDriver() {
     if (o) {
       $('#adviceTitle').textContent = t('advice_title', { km: o.savedKm, min: o.savedMin });
       $('#adviceText').textContent = t('advice_text', { short: o.shortKm, route: o.routeKm, n: o.skips })
-        + (o.via.length ? ' ' + t('shortcut_via', { stops: o.via.join(', ') }) + '.' : '');
+        + (o.via.length ? ' ' + t('shortcut_via', { stops: o.via.join(', ') }) + '.' : '') + ' ' + t('advice_map');
     }
     const names = list => list.map(x => esc(x.name)).join(', ');
     $('#nextPeople').innerHTML = n ? `
       <div class="np board"><b>▲ ${n.boarding.length}</b> ${esc(t('boarding'))}${n.boarding.length ? ' · ' + names(n.boarding) : ''}</div>
       <div class="np leave"><b>▼ ${n.leaving.length}</b> ${esc(t('getting_off_n'))}${n.leaving.length ? ' · ' + names(n.leaving) : ''}</div>` : '';
+    $('#checkingNote').classList.toggle('hidden', !(n && n.checking));
+    if (n && n.checking) $('#checkingNote').textContent = t('checking_drop', { stop: n.name });
     $('#nextCard').classList.toggle('idle', !n);
     $('#nextBtn').disabled = !n || b.status !== 'ACTIVE';
     announce(r);
   }
-  // 2. Boarded at this stop: no-show buttons
-  if (changed('here', [r.boardedHere, r.stopName])) {
-    $('#hereCard').classList.toggle('hidden', !r.boardedHere.length);
+  // 2. Boarded at this stop: ✓ checked in / ⚠ not yet, the bus code and the camera check (Java decides)
+  if (changed('here', [r.boardedHere, r.stopName, r.busCode, r.check])) {
+    $('#hereCard').classList.toggle('hidden', !r.boardedHere.length && !(r.check && r.check.phase === 'DONE'));
     $('#hereTitle').textContent = t('boarded_here', { stop: r.stopName, n: r.boardedHere.length });
-    $('#hereList').innerHTML = r.boardedHere.map(x => `
-      <div class="list-item"><span class="here-name">✓ <b>${esc(x.name)}</b> <span class="muted small">${esc(x.id)}</span></span>
-        <div class="spacer"></div>
-        <button class="btn-sm btn-danger-soft" data-noshow="${esc(x.id)}" data-name="${esc(x.name)}">${esc(t('noshow_btn'))}</button></div>`).join('');
+    $('#busCode').textContent = r.busCode || '----';
+    $('#hereList').innerHTML = r.boardedHere.map(x => {
+      const ok = !!x.checkIn;
+      const how = ok ? t('checkin_' + x.checkIn.toLowerCase()) : x.metres >= 0 ? t('checkin_far', { m: x.metres }) : t('checkin_waiting');
+      return `<div class="list-item"><span class="here-name ${ok ? 'ok' : 'warn'}">${ok ? '✓' : '⚠'} <b>${esc(x.name)}</b> <span class="muted small">${esc(x.id)}</span></span>
+        <div class="spacer"></div><span class="small ${ok ? 'muted' : 'warn-text'}">${esc(how)}</span></div>`;
+    }).join('');
+    $('#checkBox').innerHTML = checkBoxHtml(r.check);
   }
   if (changed('queue', r.queue)) {
     $('#queueCount').textContent = '(' + r.queue.length + ')';
@@ -1017,6 +1365,12 @@ async function refreshFleet() {
     ['kpi_waiting', s.confirmed]
   ].map(k => `<div class="kpi"><b>${esc(k[1])}</b><span>${esc(t(k[0]))}</span></div>`).join('');
   if (changed('waitCard', [s.avgWait, s.avgRide, s.fixedRide, s.waitCount])) renderWaitCard(s);
+  if (changed('forecast', state.forecast)) {
+    $('#forecast').innerHTML = state.forecast.map(l => {
+      const cls = /^PEAK SOON|^CROWDED/.test(l) ? 'banner' : 'list-item';
+      return `<div class="${cls}" style="margin:0">${esc(l)}</div>`;
+    }).join('');
+  }
   if (changed('fleet', [state.buses, me.plate])) renderFleet();
   const waiting = state.stops.filter(x => x.waiting > 0).sort((a, b) => b.waiting - a.waiting);
   $('#waiting').innerHTML = waiting.length ? waiting.map(x => `<div class="list-item"><span>${esc(x.name)}</span><div class="spacer"></div><b>${x.waiting}</b></div>`).join('')
@@ -1058,7 +1412,7 @@ function renderFleet() {
       <div class="row">${routeBadge(b.route)}<div style="min-width:0"><b style="font-size:17px">${esc(b.plate)}</b>
         ${mine ? `<span class="chip blue">${esc(t('my_bus'))}</span>` : ''}
         <div class="muted small">${esc(b.id)} · ${esc(t('at'))} ${esc(b.stopName)}</div></div>
-        <div class="spacer"></div>${b.type === 'EXPRESS' ? chip('green', t('express')) : ''}${chip(b.status)}${b.full && b.status === 'ACTIVE' ? chip('FULL') : ''}</div>
+        <div class="spacer"></div>${b.cctv && b.cctv.mismatch ? chip('FULL', t('cctv_chip', { d: (b.cctv.diff > 0 ? '+' : '') + b.cctv.diff })) : ''}${b.type === 'EXPRESS' ? chip('green', t('express')) : ''}${chip(b.status)}${b.full && b.status === 'ACTIVE' ? chip('FULL') : ''}</div>
       <div class="stats3" style="margin:12px 0 8px"><div><b>${b.onboard}</b><span class="muted small">${esc(t('on_board_cam'))}</span></div>
         <div><b>${b.reserved}</b><span class="muted small">${esc(t('reserved'))}</span></div><div><b>${b.capacity}</b><span class="muted small">${esc(t('capacity'))}</span></div></div>
       ${loadBar(b.load)}

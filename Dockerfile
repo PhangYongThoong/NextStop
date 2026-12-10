@@ -3,7 +3,7 @@
 FROM eclipse-temurin:17-jdk
 WORKDIR /app
 COPY . .
-RUN mkdir -p out && javac --release 17 -d out src/smarttransit/*.java src/nextstop/*.java \
+RUN mkdir -p out && javac --release 17 -d out src/smarttransit/*.java \
     && cp seed/*.txt data/
 # Malaysia time, so service hours and the Friday prayer pause are right
 CMD ["java", "-Duser.timezone=Asia/Kuala_Lumpur", "-cp", "out", "smarttransit.Main", "web"]

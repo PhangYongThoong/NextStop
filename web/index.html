@@ -13,10 +13,6 @@
 
 <!-- ================= Login / sign-up ================= -->
 <div id="loginView" class="login">
-  <div class="row" style="position:fixed;top:calc(14px + env(safe-area-inset-top));right:14px;z-index:5;gap:8px">
-    <button class="icon-btn lang-btn" data-lang-btn>BM</button>
-    <button class="icon-btn" data-theme-btn data-i18n-aria="theme">🌙</button>
-  </div>
   <div class="login-hero">
     <img class="logo" src="/icons/icon-192.png" alt="">
     <h1>NextStop</h1>
@@ -81,11 +77,12 @@
   <div id="mapWrap"><div id="map"></div></div>
 
   <header class="topbar">
-    <div class="who"><div class="avatar" id="avatar"></div><div><b id="whoName"></b><span id="whoRole"></span></div></div>
+    <div class="who top-setting"><div class="avatar" id="avatar"></div><div><b id="whoName"></b><span id="whoRole"></span></div></div>
     <div class="spacer"></div>
-    <button class="icon-btn lang-btn" data-lang-btn>BM</button>
-    <button class="icon-btn" data-theme-btn data-i18n-aria="theme">🌙</button>
-    <button class="icon-btn" id="logoutBtn" data-i18n-aria="logout"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button>
+    <button class="icon-btn hidden" id="tourBtn" type="button" data-i18n-aria="tour_replay">❓</button>
+    <button class="icon-btn lang-btn top-setting" data-lang-btn>BM</button>
+    <button class="icon-btn top-setting" data-theme-btn data-i18n-aria="theme">🌙</button>
+    <button class="icon-btn top-setting" id="logoutBtn" data-i18n-aria="logout"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button>
   </header>
 
   <!-- mini route selector (top right, over the map) -->
@@ -117,15 +114,16 @@
           <div id="routeHint"></div>
           <div class="book-row">
             <button class="square-btn" id="nearBtn" type="button" data-i18n-aria="near_me">📍<small data-i18n="near_short">Near me</small></button>
-            <button class="square-btn" id="compareBtn" type="button" data-i18n-aria="compare_btn">⚖️<small data-i18n="compare_short">Compare</small></button>
             <button class="btn-xl" id="bookBtn" data-i18n="book_shuttle">Book shuttle</button>
           </div>
+          <button class="link-btn" id="onboardLink" type="button" data-i18n="onb_link">🚌 Already on a bus without a booking?</button>
         </div>
       </div>
 
       <!-- Driver: Drive -->
       <div id="panel-drive" class="hidden stack">
         <div id="driveBanners" class="stack"></div>
+        <div class="full-sign hidden" id="fullSign"></div>
         <!-- 1. Next stop: one glance while driving -->
         <div class="next-card" id="nextCard">
           <div class="row"><div class="tiny" data-i18n="next_stop_label">Next stop</div><div class="spacer"></div>
@@ -142,33 +140,30 @@
             </div>
           </div>
           <div class="next-people" id="nextPeople"></div>
-          <button class="btn-block btn-xl btn-green" id="nextBtn" data-i18n="next_btn">Drive to next required stop</button>
-          <div class="muted small center hidden" id="nextHint"></div>
+          <div class="checking-note hidden" id="checkingNote"></div>
+          <div class="move-hint" id="moveHint"></div>
         </div>
-        <!-- 2. Boarded at this stop: mark a no-show -->
+        <!-- 2. Boarded at this stop: check-in ✓ / ⚠, bus code, camera check -->
+        <!-- E1: riders the camera check could not place (unconfirmed) -->
+        <div class="card unconf-card hidden" id="unconfCard">
+          <h3 id="unconfTitle" style="margin:0 0 4px"></h3>
+          <div class="muted small" data-i18n="unconf_desc">The camera counted fewer people than booked, and these riders had not checked in. Each one is asked "Getting off at …?" just before their stop: no answer = no-show, so you don't stop there.</div>
+          <div id="unconfList"></div>
+        </div>
         <div class="card here-card hidden" id="hereCard">
-          <h3 id="hereTitle"></h3>
-          <div class="muted small" data-i18n="noshow_desc">Everyone waiting boards automatically. Tap No-show for anyone who was not here.</div>
+          <div class="row"><h3 id="hereTitle" style="margin:0"></h3><div class="spacer"></div>
+            <div class="bus-code"><span data-i18n="bus_code">Bus code</span><b id="busCode">----</b></div></div>
+          <div class="muted small" data-i18n="checkin_desc">Passengers check in with their phone. No location? They type the bus code.</div>
           <div id="hereList"></div>
+          <div id="checkBox"></div>
         </div>
+        <div id="busHead"></div>
+        <button class="btn-block btn-primary hidden" id="startShiftBtn" data-i18n="shift_start">▶ Start shift</button>
         <div class="row toggle-row">
           <div><h3 data-i18n="live_gps">Live GPS</h3><div class="muted small" id="gpsStatus" data-i18n="gps_off">Off. Turn on to show your bus moving on the map.</div></div>
           <div class="spacer"></div>
           <label class="switch" style="margin:0"><input type="checkbox" id="gpsSwitch"><span></span></label>
         </div>
-        <div id="busHead"></div>
-        <div class="card cam-card">
-          <div class="row"><div><h3 data-i18n="cam_title">AI passenger camera</h3>
-            <div class="muted small" data-i18n="cam_desc">Your phone's camera counts the people on the bus.</div></div></div>
-          <div class="cam-view hidden" id="camView"><video id="camVideo" playsinline muted></video><canvas id="camCanvas"></canvas></div>
-          <div class="cam-status" id="camStatus"></div>
-          <div class="row wrap" style="gap:8px">
-            <button class="btn-sm btn-primary" id="camBtn" data-i18n="cam_start">Start camera</button>
-            <label class="btn btn-sm btn-soft" style="margin:0;color:var(--text)"><span data-i18n="cam_photo">Test with a photo</span>
-              <input type="file" id="camPhoto" accept="image/*" hidden></label>
-          </div>
-        </div>
-        <button class="btn-block btn-soft" id="shiftBtn"></button>
         <details class="fold"><summary><span data-i18n="stop_queue">Stop queue</span> <span class="muted" id="queueCount"></span></summary>
           <div id="queueList"></div></details>
         <details class="fold"><summary data-i18n="trip_log">Trip log</summary><div id="tripLog" class="log"></div></details>
@@ -186,9 +181,10 @@
       <div>• <span data-i18n="note1">Buses circulate continuously in both directions, 7:30 AM – 10:00 PM. There is no timetable: buses stop only where someone is waiting or getting off.</span></div>
       <div>• <span data-i18n="note2">No service on weekends (Saturday &amp; Sunday).</span></div>
       <div>• <span data-i18n-html="note3_html">No service during Friday prayer, <b>12:30 PM – 2:30 PM</b>.</span></div>
+      <div>• <span data-i18n-html="note4_html">Going off campus (KTM Angkasapuri, Pantai Permai, Bangsar South)? Take <b>RapidKL</b>: T789 runs between UM and Bangsar South / Pantai Hillpark.</span></div>
     </div>
     <div class="route-tabs" id="routeTabs"></div>
-    <div class="card" id="routeCard"></div>
+    <div class="card"><div id="routeHead"></div><div id="loopMap" class="loop-map"></div><div id="routeCard"></div></div>
   </div></section>
 
   <section class="page hidden" id="page-ai"><div class="page-inner">
@@ -209,12 +205,41 @@
   </form></section>
 
   <section class="page hidden" id="page-trips"><div class="page-inner">
-    <h1 data-i18n="my_trips">My trips</h1>
-    <div class="card" id="tripList"></div>
-    <div class="card stack">
+    <h1 data-i18n="tab_profile">Profile</h1>
+    <div class="card row" style="gap:14px">
+      <div class="avatar avatar-lg" id="profAvatar"></div>
+      <div style="min-width:0"><h2 id="profName" style="margin:0"></h2><div class="muted small" id="profSub"></div></div>
+    </div>
+    <div class="card stack" style="gap:0">
+      <h3 style="margin-bottom:6px" data-i18n="settings">Settings</h3>
+      <div class="set-row"><span class="em">🌐</span><div><b data-i18n="language">Language</b></div><div class="spacer"></div>
+        <div class="seg" id="langSeg"><button data-l="en">English</button><button data-l="ms">BM</button></div></div>
+      <div class="set-row"><span class="em">🌙</span><div><b data-i18n="dark_mode">Dark mode</b></div><div class="spacer"></div>
+        <label class="switch" style="margin:0"><input type="checkbox" id="darkSwitch"><span></span></label></div>
+    </div>
+    <div class="card stack driver-only" id="myBusCard"></div>
+    <div class="card passenger-only"><h3 style="margin-bottom:8px" data-i18n="my_trips">My trips</h3><div id="tripList"></div></div>
+    <div class="card stack passenger-only">
       <h3 data-i18n="recovery_code">Recovery code</h3>
       <div class="muted small" data-i18n="recovery_card_desc">If you forget your password, this code lets you set a new one. Making a new code stops the old one from working.</div>
       <button class="btn-sm btn-soft" id="newCodeBtn" data-i18n="new_code_btn">Create a new recovery code</button>
+    </div>
+    <button class="btn-block btn-soft driver-only" id="shiftBtn"></button>
+    <button class="btn-block btn-danger-soft" id="profLogout" data-i18n="logout_btn">Log out</button>
+  </div></section>
+
+  <section class="page hidden" id="page-camera"><div class="page-inner">
+    <h1 data-i18n="cam_title">AI passenger camera</h1>
+    <div class="card cam-card stack">
+      <div class="muted small" data-i18n="cam_desc">Your phone's camera counts the people on the bus.</div>
+      <div class="cam-view hidden" id="camView"><video id="camVideo" playsinline muted></video><canvas id="camCanvas"></canvas></div>
+      <div class="cam-status" id="camStatus"></div>
+      <div class="cctv-check hidden" id="cctvCheck"></div>
+      <div class="row wrap" style="gap:8px">
+        <button class="btn-sm btn-primary" id="camBtn" data-i18n="cam_start">Start camera</button>
+        <label class="btn btn-sm btn-soft" style="margin:0;color:var(--text)"><span data-i18n="cam_photo">Test with a photo</span>
+          <input type="file" id="camPhoto" accept="image/*" hidden></label>
+      </div>
     </div>
   </div></section>
 
@@ -223,6 +248,9 @@
     <div id="liveBanners" class="stack"></div>
     <div class="kpis" id="kpis"></div>
     <div class="card stack" id="waitCard"></div>
+    <div class="card stack"><h2 data-i18n="forecast_title">Demand forecast</h2>
+      <div class="muted small" data-i18n="forecast_desc">From the booking history: peak hours, their busiest stops, and stops crowded right now.</div>
+      <div id="forecast" class="stack" style="gap:6px"></div></div>
     <div class="muted small" data-i18n="fleet_note">Every driver can add buses. You can only end the shift of, or remove, your own bus.</div>
     <div id="fleetList" class="stack"></div>
     <div class="card"><div class="tiny" style="margin-bottom:4px" data-i18n="waiting_pax">Waiting passengers</div><div id="waiting"></div></div>

@@ -12,7 +12,7 @@ import java.util.Random;
  *
  *   - Call updateOccupancy(busPlate, currentSeatsUsed, totalSeats, upcomingStopIndex,
  *                          stopNames, pendingBoarders) each time the engine advances.
- *   - Read getPredictedSeatsAtArrival(...) for the Student Panel's
+ *   - Read getPredictedSeatsAtArrival(...) for the passenger screen's
  *     "remaining seats when the bus reaches you" number.
  *   - Read isCrowded(...) for the AI Assistant's crowding warnings.
  *
@@ -91,7 +91,7 @@ public class OccupancySensorSimulator {
     }
 
     /**
-     * For the Student Panel: predicted seats still free when the bus ARRIVES
+     * For the passenger screen: predicted seats still free when the bus ARRIVES
      * at the student's chosen stop. The demo value adds a little sensor noise
      * around the last known occupancy, but never exceeds the real seat count.
      */
@@ -110,7 +110,7 @@ public class OccupancySensorSimulator {
     }
 
     /**
-     * Three-level occupancy status for the GUI badges and AI prompts.
+     * Three-level occupancy status for the website badges and AI prompts.
      * LOW:      less than 40% full
      * MODERATE: 40% up to (but not including) 80% full
      * CROWDED:  80% or more full
@@ -137,7 +137,7 @@ public class OccupancySensorSimulator {
 
     // ------------------------------------------------------------------
     // Prompt formatting: turns live engine data into ONE clear question
-    // for AIHelper.ask(). The GUI passes in the student's request so the
+    // for AIHelper.ask(). The caller passes in the student's request so the
     // AI gets full context (buses, seats, status, pending boarders).
     // All loops over plain arrays - no Collections.
     // ------------------------------------------------------------------
@@ -173,7 +173,7 @@ public class OccupancySensorSimulator {
         return sb.toString();
     }
 
-    /** Human-readable status for the Driver Panel, e.g. "12/40 seats used (CROWDED)". */
+    /** Human-readable status for the driver screen, e.g. "12/40 seats used (CROWDED)". */
     public String getStatusText(String busPlate) {
         int slot = findSlot(busPlate);
         if (slot < 0) {

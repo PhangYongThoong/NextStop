@@ -8,10 +8,10 @@ import java.time.format.DateTimeFormatter;
  * int counter (no Java Collections), keeps the road network in a 2D distance
  * array and implements all business rules.
  *
- * The Swing GUI, the text menu and the web server (the NextStop website)
- * all call these methods, so the rules are written once. Every public method
- * is synchronized because the web server and the Swing timer can call the
- * system from different threads at the same time.
+ * The web server (the NextStop website) calls these methods, so every rule is
+ * in Java and the browser only displays the replies. Every public method is synchronized
+ * because the web server's threads and the 5-second simulation ticker can call
+ * the system at the same time.
  */
 public class TransitSystem {
 
@@ -322,11 +322,30 @@ public class TransitSystem {
         return (int) Math.ceil(route.getTotalKm() / SPEED_KMH * 60.0) + route.getStopsPassed();
     }
 
-    /** ETA for one bus: uses that bus's own speed and time per stop (StandardLoopBus / ExpressLoopBus). */
-    public int etaMinutes(LoopBus b, Route route) {
+    /**
+     * ETA for one bus: driving time at that bus's own speed, plus its time per stop (StandardLoopBus /
+     * ExpressLoopBus) only for the stops on the way where it really stops (someone boards or gets off).
+     * Empty stops are skipped, so they cost no time.
+     */
+    public synchronized int etaMinutes(LoopBus b, Route route) {
         if (route == null) return -1;
         if (b == null) return etaMinutes(route);
-        return (int) Math.ceil(route.getTotalKm() / b.getSpeedKmh() * 60.0 + route.getStopsPassed() * b.getMinutesPerStop());
+        int stopsMade = 0;
+        for (int i = 1; i < route.getLength() - 1; i++) {
+            if (busStopsAt(b, stops[route.getStopIndex(i)].getStopId())) stopsMade++;
+        }
+        return (int) Math.ceil(route.getTotalKm() / b.getSpeedKmh() * 60.0 + stopsMade * b.getMinutesPerStop());
+    }
+
+    /** True if the bus has to stop at this stop: a booked pickup waiting there or a rider getting off. */
+    private boolean busStopsAt(LoopBus b, String stopId) {
+        for (int i = 0; i < bookingCount; i++) {
+            Booking bk = bookings[i];
+            if (!bk.getBusPlate().equalsIgnoreCase(b.getPlateNumber())) continue;
+            if (Booking.CONFIRMED.equals(bk.getStatus()) && bk.getPickupStopId().equals(stopId)) return true;
+            if (Booking.BOARDED.equals(bk.getStatus()) && bk.getDropoffStopId().equals(stopId)) return true;
+        }
+        return false;
     }
 
     // =====================================================================
@@ -476,6 +495,7 @@ public class TransitSystem {
         String next = nextRequiredStop(b.getPlateNumber());
         if (next == null || next.equals(b.getCurrentStopId())) return null;
         if (next.equals(b.getShortcutTo()) || next.equals(b.getDeclinedTo())) return null;
+        if (checkingDropAt(b, next) != null) return null;   // first find out if the unconfirmed rider is on board
         Route along = busPath(b, next);
         Route shortWay = shortestPath(b.getCurrentStopId(), next);
         if (along == null || shortWay == null) return null;
@@ -583,6 +603,9 @@ public class TransitSystem {
      * free seats on that bus (-1 = none)}. Sorted by the shortest ride first.
      */
     public synchronized String[][] tripOptions(String pickupId, String dropoffId) {
+        // Each row: {loop, stops on the ride, wait, free seats, ride min, arrival min, plate, recommended 1/0}
+        int[][] t = tripTimes(pickupId, dropoffId);
+        int best = pickBus(t, true);                     // the same bus a booking would get
         String[][] rows = new String[routeCount][];
         int n = 0;
         for (int i = 0; i < routeCount; i++) {
@@ -590,21 +613,39 @@ public class TransitSystem {
             if (!r.servesTrip(pickupId, dropoffId)) continue;
             int len = r.getStopCount();
             int hops = (r.indexOf(dropoffId) - r.indexOf(pickupId) + len) % len;   // loop stops on the ride
-            LoopBus next = nextBusAt(r, pickupId);
-            int wait = next == null ? -1 : etaMinutes(next, busPath(next, pickupId));
-            rows[n++] = new String[] { r.getCode(), String.valueOf(hops), String.valueOf(wait),
-                    String.valueOf(next == null ? -1 : next.getFreeSeats()) };
+            // this loop's bus: the recommended one if it is on this loop, otherwise this loop's own best
+            int k = -1;
+            if (best >= 0 && buses[best].getRouteCode().equalsIgnoreCase(r.getCode())) k = best;
+            else {
+                int[][] mine = new int[busCount][];
+                for (int j = 0; j < busCount; j++)
+                    if (t[j] != null && buses[j].getRouteCode().equalsIgnoreCase(r.getCode())) mine[j] = t[j];
+                k = pickBus(mine, true);
+                if (k < 0) k = pickBus(mine, false);
+            }
+            rows[n++] = new String[] { r.getCode(), String.valueOf(hops),
+                    String.valueOf(k < 0 ? -1 : t[k][0]), String.valueOf(k < 0 ? -1 : buses[k].getFreeSeats()),
+                    String.valueOf(k < 0 ? -1 : t[k][1]), String.valueOf(k < 0 ? -1 : t[k][2]),
+                    k < 0 ? "" : buses[k].getPlateNumber(), k >= 0 && k == best ? "1" : "0" };
         }
-        // shortest ride first (insertion sort on plain arrays)
+        // recommended first, then the earliest arrival (insertion sort on plain arrays)
         for (int i = 1; i < n; i++) {
             String[] row = rows[i];
             int j = i - 1;
-            while (j >= 0 && Integer.parseInt(rows[j][1]) > Integer.parseInt(row[1])) { rows[j + 1] = rows[j]; j--; }
+            while (j >= 0 && optionAfter(rows[j], row)) { rows[j + 1] = rows[j]; j--; }
             rows[j + 1] = row;
         }
         String[][] result = new String[n][];
         for (int i = 0; i < n; i++) result[i] = rows[i];
         return result;
+    }
+
+    /** True if option a should be listed after option b. */
+    private boolean optionAfter(String[] a, String[] b) {
+        if (!a[7].equals(b[7])) return b[7].equals("1");
+        int ta = Integer.parseInt(a[5]), tb = Integer.parseInt(b[5]);
+        if (ta < 0) return tb >= 0;
+        return tb >= 0 && ta > tb;
     }
 
     /**
@@ -770,32 +811,6 @@ public class TransitSystem {
         return toggleService(driver.getBusPlate());
     }
 
-    /**
-     * No-show: passengers are boarded automatically when the bus arrives, so while the bus is
-     * still at that stop the driver can mark a passenger who was not there. Only for the driver's
-     * own bus, a BOARDED booking, and only while the bus is still at its pickup stop.
-     * The seat is freed, and a connecting trip that was waiting for this one is cancelled.
-     */
-    public synchronized Booking markNoShow(DriverUser driver, String bookingId) throws InvalidInputException {
-        Booking bk = findBooking(bookingId == null ? "" : bookingId.trim());
-        LoopBus bus = findBus(driver.getBusPlate());
-        if (bk == null || bus == null || !bk.getBusPlate().equalsIgnoreCase(bus.getPlateNumber()))
-            throw new InvalidInputException("Booking " + bookingId + " is not on your bus.");
-        if (!Booking.BOARDED.equals(bk.getStatus()))
-            throw new InvalidInputException("Booking " + bk.getBookingId() + " is " + bk.getStatus()
-                    + ". Only a passenger who just boarded can be marked as a no-show.");
-        if (!bk.getPickupStopId().equalsIgnoreCase(bus.getCurrentStopId()))
-            throw new InvalidInputException("Your bus has already left " + stopName(bk.getPickupStopId())
-                    + ". A no-show can only be marked at the pickup stop.");
-        bk.setStatus(Booking.NO_SHOW);
-        bus.dropOne();
-        Booking next = findBooking(bk.getNextLeg());
-        if (next != null && Booking.WAITING.equals(next.getStatus())) next.setStatus(Booking.CANCELLED);
-        log(bus.getPlateNumber(), "No-show: " + bk.getBookingId() + " at " + stopName(bk.getPickupStopId()) + ", seat freed");
-        assignWaitingLegs();
-        save();
-        return bk;
-    }
 
     /** Bookings on a bus that match a status and a stop (pickup or drop-off), for the driver's boarding list. */
     public synchronized Booking[] bookingsAt(String plate, String status, String stopId, boolean byPickup) {
@@ -859,10 +874,407 @@ public class TransitSystem {
         if (total > b.getCapacity())
             throw new InvalidInputException("CCTV count " + total + " is over the capacity of " + b.getCapacity()
                     + " for bus " + b.getPlateNumber() + ".");
+        // Cross-check: the bus's on-board number is the tally of boardings and drop-offs since the last
+        // camera reading. If the camera sees a different number, something happened that the bookings
+        // do not explain (riders without a booking, or booked riders who got off early / were not seen).
+        int tally = b.getOnboard();
+        b.setCctvCheck(total, tally, now().substring(11, 16));
+        startBoardingCheck(b, tally - total);
         b.setOnboard(total);
-        log(b.getPlateNumber(), "CCTV count set to " + total + " (" + seated + " seated, " + standing + " standing)");
+        log(b.getPlateNumber(), "CCTV count set to " + total + " (" + seated + " seated, " + standing + " standing)"
+                + cctvCheckText(b));
         assignWaitingLegs();
         save();
+    }
+
+    /** A CCTV count differing from the tally by at least this many people is flagged (small gaps = camera error). */
+    public static final int CCTV_TOLERANCE = 3;
+
+    /** True when the bus's last camera count did not match its boarding tally. */
+    public synchronized boolean cctvMismatch(LoopBus b) {
+        return b.getCctvCount() >= 0 && Math.abs(b.getCctvDifference()) >= CCTV_TOLERANCE;
+    }
+
+    /** "" when the last check matched, otherwise a warning for the log, report and screens. */
+    public synchronized String cctvCheckText(LoopBus b) {
+        if (!cctvMismatch(b)) return "";
+        int d = b.getCctvDifference();
+        if (d > 0) return ". Check: camera sees " + d + " more than the boarding tally (" + b.getTallyCount()
+                + ") - riders without a booking?";
+        return ". Check: camera sees " + (-d) + " fewer than the boarding tally (" + b.getTallyCount()
+                + ") - someone got off without the app, or is hidden from the camera?";
+    }
+
+    // =====================================================================
+    // Boarding check: check-in, bus code, camera count (business rules 23-24)
+    // =====================================================================
+
+    public static final int CHECKIN_RADIUS_M = 50;     // phone this close to the stop = checked in automatically
+    public static final int TAP_RADIUS_M = 80;         // "I'm on the bus" with location must be this close
+    public static final long ASK_MILLIS = 30000;       // passengers get 30 seconds to answer
+
+    /** The bus's 4-digit code (made on first use, then new at every stop). */
+    public synchronized String busCode(LoopBus b) {
+        if (b.getBusCode().isEmpty()) b.setBusCode(newBusCode());
+        return b.getBusCode();
+    }
+
+    /** A random 4-digit code that no other bus has now, so a code always tells which bus it is. */
+    private String newBusCode() {
+        while (true) {
+            String code = String.valueOf(1000 + (int) (Math.random() * 9000));
+            boolean used = false;
+            for (int i = 0; i < busCount; i++) if (code.equals(buses[i].getBusCode())) used = true;
+            if (!used) return code;
+        }
+    }
+
+    /** The active bus showing this code on the driver's screen, or null. */
+    public synchronized LoopBus findBusByCode(String code) {
+        String c = code == null ? "" : clean(code);
+        if (c.isEmpty()) return null;
+        for (int i = 0; i < busCount; i++) {
+            if (buses[i].isActive() && c.equals(busCode(buses[i]))) return buses[i];
+        }
+        return null;
+    }
+
+    // =====================================================================
+    // Wrong bus (business rule 25)
+    // =====================================================================
+
+    /**
+     * "Not your bus": while a booking waits for its bus, another active bus that is at the pickup now
+     * (and the booked bus is not), or null. The website warns the passenger not to get on it.
+     */
+    public synchronized LoopBus otherBusAtPickup(Booking bk) {
+        if (bk == null || !Booking.CONFIRMED.equals(bk.getStatus())) return null;
+        LoopBus mine = findBus(bk.getBusPlate());
+        if (mine != null && mine.getCurrentStopId().equals(bk.getPickupStopId())) return null;
+        for (int i = 0; i < busCount; i++) {
+            LoopBus b = buses[i];
+            if (b.isActive() && b != mine && b.getCurrentStopId().equals(bk.getPickupStopId())) return b;
+        }
+        return null;
+    }
+
+    /**
+     * The passenger got on a different bus. They give the code on that bus's driver screen (or choose its
+     * plate when they cannot see the screen). The old booking is cancelled (its seat is freed, or its
+     * on-board count corrected), and a BOARDED booking on the bus they are really on keeps the same
+     * drop-off, so that bus stops there and no skip or shortcut misses it. With the code they count as
+     * checked in; with only a plate the camera check still covers them.
+     */
+    public synchronized Booking switchBus(String passengerId, String code, String plate)
+            throws InvalidInputException, InvalidStopSelectionException {
+        Booking old = getActiveBooking(passengerId);
+        if (old == null || (!Booking.CONFIRMED.equals(old.getStatus()) && !Booking.BOARDED.equals(old.getStatus())))
+            throw new InvalidInputException("You have no booking to move to another bus.");
+        boolean byCode = code != null && !clean(code).isEmpty();
+        LoopBus bus = byCode ? findBusByCode(code) : findBus(plate);
+        if (bus == null || !bus.isActive())
+            throw new InvalidInputException(byCode ? "No bus shows this code. Check the 4-digit code on the driver's screen."
+                    : "Please choose the bus you are on.");
+        if (bus.getPlateNumber().equalsIgnoreCase(old.getBusPlate()))
+            throw new InvalidInputException("That is your booked bus (" + bus.getPlateNumber() + "). No change is needed.");
+        String drop = old.getDropoffStopId();
+        if (drop.equals(bus.getCurrentStopId()))
+            throw new InvalidStopSelectionException("This bus is at " + stopName(drop) + " now. You can get off here.");
+        // cancel the old booking
+        LoopBus oldBus = findBus(old.getBusPlate());
+        if (oldBus != null) {
+            if (Booking.CONFIRMED.equals(old.getStatus())) oldBus.releaseSeat();
+            else oldBus.dropOne();                     // boarded automatically, but they were not on it
+        }
+        old.setStatus(Booking.CANCELLED);
+        old.clearAsk();
+        old.setNote("Moved to " + bus.getPlateNumber() + " (got on a different bus)");
+        Booking next = findBooking(old.getNextLeg());
+        if (next != null && Booking.WAITING.equals(next.getStatus())) next.setStatus(Booking.CANCELLED);
+        // a boarded booking on the bus they are on
+        Booking bk = new Booking("BK" + nextBookingNo, passengerId, bus.getCurrentStopId(), drop, bus.getPlateNumber(),
+                Booking.BOARDED, etaMinutes(bus, busPath(bus, drop)), now(), "Switched from " + old.getBusPlate());
+        nextBookingNo++;
+        try {
+            addBooking(bk);
+        } catch (InvalidInputException e) {
+            throw new InvalidStopSelectionException(e.getMessage()); // cannot normally happen
+        }
+        bus.setOnboard(Math.min(bus.getOnboard() + 1, bus.getCapacity()));
+        bk.setBoardedClock(bus.getDriveMinutes());
+        if (byCode) bk.setCheckIn("CODE");
+        log(bus.getPlateNumber(), "Got on the wrong bus: " + old.getBookingId() + " on " + old.getBusPlate()
+                + " moved here as " + bk.getBookingId() + ", gets off at " + stopName(drop));
+        assignWaitingLegs();
+        save();
+        return bk;
+    }
+
+    /**
+     * After a switch: is it faster to get off at this bus's next stop and take another bus?
+     * Returns {minutes on this bus, next stop ID, minutes via the next stop, loop of the other bus}
+     * when that saves at least WAIT_SAVING_MIN minutes, otherwise {minutes on this bus} only.
+     */
+    public synchronized String[] switchAdvice(Booking bk) {
+        LoopBus bus = bk == null ? null : findBus(bk.getBusPlate());
+        if (bus == null) return new String[0];
+        String drop = bk.getDropoffStopId();
+        int stay = etaMinutes(bus, busPath(bus, drop));
+        String[] ahead = dropoffChoices(bus.getPlateNumber());
+        if (ahead.length == 0 || ahead[0].equals(drop)) return new String[] { String.valueOf(stay) };
+        String next = ahead[0];
+        int toNext = etaMinutes(bus, busPath(bus, next));
+        int best = -1;
+        String bestLine = "";
+        for (int i = 0; i < busCount; i++) {
+            LoopBus b = buses[i];
+            if (b == bus || !b.isActive() || b.isFull()) continue;
+            ShuttleRoute line = findShuttleRoute(b.getRouteCode());
+            if (line == null || !line.servesTrip(next, drop)) continue;
+            int wait = etaMinutes(b, busPath(b, next));
+            if (wait < toNext + 1) continue;           // it would leave before the passenger gets there
+            int total = wait + etaMinutes(b, loopPath(line, next, drop));
+            if (best < 0 || total < best) { best = total; bestLine = b.getRouteCode(); }
+        }
+        if (best < 0 || best > stay - WAIT_SAVING_MIN) return new String[] { String.valueOf(stay) };
+        return new String[] { String.valueOf(stay), next, String.valueOf(best), bestLine };
+    }
+
+    /** "I'll get off at the next stop": the boarded booking now ends there, so the bus stops for them. */
+    public synchronized Booking getOffAt(String passengerId, String stopId) throws InvalidInputException {
+        Booking bk = getActiveBooking(passengerId);
+        if (bk == null || !Booking.BOARDED.equals(bk.getStatus()))
+            throw new InvalidInputException("You are not on a bus.");
+        String[] ahead = dropoffChoices(bk.getBusPlate());
+        boolean onTheWay = false;
+        for (int i = 0; i < ahead.length; i++) if (ahead[i].equals(stopId)) onTheWay = true;
+        if (!onTheWay) throw new InvalidInputException("Your bus does not stop at " + stopName(stopId) + " next.");
+        bk.setDropoffStopId(stopId);
+        bk.setNote("Gets off at " + stopName(stopId) + " to change buses");
+        log(bk.getBusPlate(), bk.getBookingId() + " now gets off at " + stopName(stopId) + " to change buses");
+        save();
+        return bk;
+    }
+
+    /** Riders who boarded at the stop the bus is at now. */
+    public synchronized Booking[] boardedHere(LoopBus b) {
+        return bookingsAt(b.getPlateNumber(), Booking.BOARDED, b.getCurrentStopId(), true);
+    }
+
+    /** True while a passenger can check in: on the bus at their pickup stop, or asked by the system. */
+    private boolean canCheckIn(Booking bk, LoopBus bus) {
+        if (bk == null || bus == null || !Booking.BOARDED.equals(bk.getStatus())) return false;
+        return bk.getPickupStopId().equalsIgnoreCase(bus.getCurrentStopId()) || "BOARD".equals(bk.getAskType());
+    }
+
+    /**
+     * The passenger's phone reports its location while they could check in: within
+     * CHECKIN_RADIUS_M of the pickup they are checked in automatically; otherwise the
+     * distance is kept so the driver can see it. Returns the booking (or null).
+     */
+    public synchronized Booking reportPresence(String passengerId, double lat, double lon) {
+        Booking bk = getActiveBooking(passengerId);
+        LoopBus bus = bk == null ? null : findBus(bk.getBusPlate());
+        if (!canCheckIn(bk, bus) || bk.isCheckedIn()) return bk;
+        BusStop stop = findStop(bk.getPickupStopId());
+        int d = (int) Math.round(metresBetween(lat, lon, stop.getLatitude(), stop.getLongitude()));
+        bk.setDistanceMetres(d);
+        if (d <= CHECKIN_RADIUS_M) checkInDone(bk, bus, "LOCATION");
+        return bk;
+    }
+
+    /**
+     * "I'm on the bus". With a location the phone must be near the pickup; without a location
+     * the passenger types the 4-digit code shown on the driver's screen.
+     */
+    public synchronized Booking checkIn(String passengerId, String latText, String lonText, String code)
+            throws InvalidInputException {
+        Booking bk = getActiveBooking(passengerId);
+        LoopBus bus = bk == null ? null : findBus(bk.getBusPlate());
+        if (!canCheckIn(bk, bus))
+            throw new InvalidInputException("You can check in when your bus is at your pickup stop.");
+        if (bk.isCheckedIn()) return bk;
+        if (latText != null && !latText.isEmpty() && lonText != null && !lonText.isEmpty()) {
+            double lat, lon;
+            try {
+                lat = Double.parseDouble(latText);
+                lon = Double.parseDouble(lonText);
+            } catch (NumberFormatException e) {
+                throw new InvalidInputException("Invalid location.");
+            }
+            BusStop stop = findStop(bk.getPickupStopId());
+            int d = (int) Math.round(metresBetween(lat, lon, stop.getLatitude(), stop.getLongitude()));
+            bk.setDistanceMetres(d);
+            if (d > TAP_RADIUS_M)
+                throw new InvalidInputException("You seem to be " + d + " m from " + stop.getName() + ". Please go to the stop first.");
+            checkInDone(bk, bus, "LOCATION");
+        } else {
+            if (code == null || !clean(code).equals(busCode(bus)))
+                throw new InvalidInputException("Wrong bus code. Use the 4-digit code shown on the driver's screen.");
+            checkInDone(bk, bus, "CODE");
+        }
+        return bk;
+    }
+
+    private void checkInDone(Booking bk, LoopBus bus, String how) {
+        bk.setCheckIn(how);
+        bk.clearAsk();
+        bk.setUnconfirmed(false);
+        log(bus.getPlateNumber(), "Checked in (" + how.toLowerCase() + "): " + bk.getBookingId());
+    }
+
+    /** "Getting off at X?": an unconfirmed rider confirms they are on the bus. */
+    public synchronized Booking confirmDropoff(String passengerId) throws InvalidInputException {
+        Booking bk = getActiveBooking(passengerId);
+        if (bk == null || !bk.isUnconfirmed())
+            throw new InvalidInputException("There is nothing to confirm.");
+        bk.setUnconfirmed(false);
+        bk.setCheckIn("CONFIRMED");
+        bk.clearAsk();
+        log(bk.getBusPlate(), "Confirmed on board: " + bk.getBookingId() + " gets off at " + stopName(bk.getDropoffStopId()));
+        return bk;
+    }
+
+    /** Riders who boarded here but have not checked in (the ones in doubt). */
+    public synchronized Booking[] boardingSuspects(LoopBus b) {
+        Booking[] here = boardedHere(b);
+        Booking[] temp = new Booking[here.length];
+        int n = 0;
+        for (int i = 0; i < here.length; i++) if (!here[i].isCheckedIn()) temp[n++] = here[i];
+        Booking[] result = new Booking[n];
+        for (int i = 0; i < n; i++) result[i] = temp[i];
+        return result;
+    }
+
+    /**
+     * A camera count arrived. If it is lower than the tally while riders boarded at this stop,
+     * the riders who did not check in are asked "are you on the bus?" for ASK_MILLIS.
+     * If the counts match, nothing needs to be done.
+     */
+    private void startBoardingCheck(LoopBus b, int missing) {
+        if (boardedHere(b).length == 0) return;
+        if (missing <= 0) { b.setCheck("MATCH", 0, 0, 0); return; }
+        Booking[] suspects = boardingSuspects(b);
+        if (suspects.length == 0) { b.setCheck("MATCH", missing, 0, 0); return; }   // everyone checked in: camera error
+        long deadline = System.currentTimeMillis() + ASK_MILLIS;
+        for (int i = 0; i < suspects.length; i++) suspects[i].ask("BOARD", deadline);
+        b.setCheck("ASK", missing, deadline, suspects.length);
+        log(b.getPlateNumber(), "Camera counted " + missing + " fewer than booked: asking " + suspects.length + " rider(s) to confirm");
+    }
+
+    /**
+     * Runs on every update: ends the 30-second questions.
+     * Boarding check: if the riders still in doubt are no more than the missing people, the driver can
+     * mark them all as no-shows with one tap (READY); if there are more, nobody can tell who is missing,
+     * so they become "unconfirmed". Drop-off check: an unconfirmed rider is asked "getting off at X?"
+     * when X is the bus's next required stop; no answer = no-show, so the bus does not stop (or can
+     * take a shortcut) for someone who is not there.
+     */
+    public synchronized void tickChecks() {
+        long now = System.currentTimeMillis();
+        checkEarlier(now);
+        for (int i = 0; i < busCount; i++) {
+            LoopBus b = buses[i];
+            if ("ASK".equals(b.getCheckPhase()) && now >= b.getCheckDeadline()) {
+                Booking[] left = boardingSuspects(b);
+                for (int k = 0; k < left.length; k++) left[k].clearAsk();
+                if (left.length == 0) b.setCheck("MATCH", b.getCheckMissing(), 0, 0);
+                else if (left.length <= b.getCheckMissing()) b.setCheck("READY", b.getCheckMissing(), 0, left.length);
+                else {
+                    for (int k = 0; k < left.length; k++) left[k].setUnconfirmed(true);
+                    b.setCheck("UNCONFIRMED", b.getCheckMissing(), 0, left.length);
+                    log(b.getPlateNumber(), left.length + " rider(s) unconfirmed: their drop-offs will be checked");
+                }
+            }
+        }
+        for (int i = 0; i < bookingCount; i++) {
+            Booking bk = bookings[i];
+            if (!Booking.BOARDED.equals(bk.getStatus()) || !bk.isUnconfirmed()) continue;
+            LoopBus bus = findBus(bk.getBusPlate());
+            if (bus == null) continue;
+            if ("DROP".equals(bk.getAskType())) {
+                if (now >= bk.getAskDeadline()) {
+                    bk.clearAsk();
+                    bk.setUnconfirmed(false);
+                    bk.setStatus(Booking.NO_SHOW);           // the camera count already left them out
+                    bk.setNoShowAt(now);
+                    log(bus.getPlateNumber(), "No-show (did not confirm on board): " + bk.getBookingId()
+                            + ", no stop needed at " + stopName(bk.getDropoffStopId()));
+                    save();
+                }
+            } else if (bk.getDropoffStopId().equals(nextRequiredStop(bus.getPlateNumber()))) {
+                bk.ask("DROP", now + ASK_MILLIS);
+                log(bus.getPlateNumber(), "Asking " + bk.getBookingId() + " to confirm the stop at " + stopName(bk.getDropoffStopId()));
+            }
+        }
+    }
+
+    /**
+     * E1: the driver card's list of riders the camera check could not place. Unconfirmed riders still on
+     * the bus (waiting for their stop, or being asked now), riders who answered "yes" (still on board), and
+     * riders who did not answer, for 2 minutes after they became no-shows.
+     */
+    public synchronized Booking[] unconfirmedList(LoopBus b) {
+        long now = System.currentTimeMillis();
+        Booking[] temp = new Booking[bookingCount];
+        int n = 0;
+        for (int i = 0; i < bookingCount; i++) {
+            Booking bk = bookings[i];
+            if (!bk.getBusPlate().equalsIgnoreCase(b.getPlateNumber())) continue;
+            boolean onBus = Booking.BOARDED.equals(bk.getStatus()) && (bk.isUnconfirmed() || "CONFIRMED".equals(bk.getCheckIn()));
+            boolean justMissed = Booking.NO_SHOW.equals(bk.getStatus()) && bk.getNoShowAt() > 0 && now - bk.getNoShowAt() < 120000;
+            if (onBus || justMissed) temp[n++] = bk;
+        }
+        Booking[] result = new Booking[n];
+        for (int i = 0; i < n; i++) result[i] = temp[i];
+        return result;
+    }
+
+    /** An unconfirmed rider being asked "getting off at stopId?" on this bus, or null. */
+    public synchronized Booking checkingDropAt(LoopBus b, String stopId) {
+        for (int i = 0; i < bookingCount; i++) {
+            Booking bk = bookings[i];
+            if (Booking.BOARDED.equals(bk.getStatus()) && bk.isUnconfirmed() && bk.getBusPlate().equalsIgnoreCase(b.getPlateNumber())
+                    && bk.getDropoffStopId().equals(stopId) && "DROP".equals(bk.getAskType())) return bk;
+        }
+        return null;
+    }
+
+    /** True if the passenger can check in now (on the bus at their pickup, or asked by the system). */
+    public synchronized boolean checkInOpen(Booking bk) {
+        return canCheckIn(bk, bk == null ? null : findBus(bk.getBusPlate())) && !bk.isCheckedIn();
+    }
+
+    /** One tap after a camera mismatch: the riders still in doubt at this stop become no-shows. */
+    public synchronized int noShowSuspects(DriverUser driver) throws InvalidInputException {
+        LoopBus b = findBus(driver.getBusPlate());
+        if (b == null || !"READY".equals(b.getCheckPhase()))
+            throw new InvalidInputException("No-show is only possible when the camera counted fewer people than booked.");
+        Booking[] left = boardingSuspects(b);
+        for (int i = 0; i < left.length; i++) {
+            left[i].setStatus(Booking.NO_SHOW);               // the camera count already left them out
+            Booking next = findBooking(left[i].getNextLeg());
+            if (next != null && Booking.WAITING.equals(next.getStatus())) next.setStatus(Booking.CANCELLED);
+            log(b.getPlateNumber(), "No-show: " + left[i].getBookingId() + " at " + stopName(left[i].getPickupStopId()));
+        }
+        b.setCheck("DONE", b.getCheckMissing(), 0, left.length);
+        assignWaitingLegs();
+        save();
+        return left.length;
+    }
+
+    /** The bus leaves a stop: riders still in doubt after a mismatch become unconfirmed; new bus code. */
+    private void leaveStopCheck(LoopBus b, String leftStop) {
+        String phase = b.getCheckPhase();
+        if (("ASK".equals(phase) || "READY".equals(phase)) && leftStop != null) {
+            Booking[] here = bookingsAt(b.getPlateNumber(), Booking.BOARDED, leftStop, true);
+            for (int i = 0; i < here.length; i++) {
+                if (!here[i].isCheckedIn()) { here[i].clearAsk(); here[i].setUnconfirmed(true); }
+            }
+        }
+        b.setCheck("", 0, 0, 0);
+        b.setBusCode("");
+        b.setBusCode(newBusCode());
     }
 
     /** CCTV simulator from text input (console / web). */
@@ -951,11 +1363,15 @@ public class TransitSystem {
      * stop, so this also chooses clockwise or counter-clockwise.
      * Returns {chosen, nearestAny}; pathOut[0] receives the chosen bus's path to the pickup.
      */
-    private LoopBus[] chooseBus(String pid, String did, Route[] pathOut) throws BusFullException {
-        LoopBus nearestAny = null;
-        LoopBus chosen = null;
-        double nearestAnyKm = Double.MAX_VALUE;
-        double chosenKm = Double.MAX_VALUE;
+    /** A passenger waits for a later bus only if it gets them there at least this many minutes sooner. */
+    public static final int WAIT_SAVING_MIN = 10;
+
+    /**
+     * For every active bus that serves the trip: {wait, ride, arrival} minutes (arrival = wait + ride),
+     * or null for a bus that cannot take the trip. Index = bus index.
+     */
+    private int[][] tripTimes(String pid, String did) {
+        int[][] t = new int[busCount][];
         for (int i = 0; i < busCount; i++) {
             LoopBus b = buses[i];
             if (!b.isActive()) continue;
@@ -964,71 +1380,108 @@ public class TransitSystem {
             Route r = drivePath(b, pid);
             Route ride = loopPath(line, pid, did);
             if (r == null || ride == null) continue;
-            double km = etaMinutes(b, r) + etaMinutes(b, ride);   // minutes until the passenger arrives
-            // Reassignment rule
-            if (km < nearestAnyKm) { nearestAnyKm = km; nearestAny = b; }
-            if (!b.isFull() && km < chosenKm) { chosenKm = km; chosen = b; pathOut[0] = r; }
+            int wait = etaMinutes(b, r), rideMin = etaMinutes(b, ride);
+            t[i] = new int[] { wait, rideMin, wait + rideMin };
         }
-        if (nearestAny == null)
+        return t;
+    }
+
+    /**
+     * The bus to take (index), or -1. Rule: the bus that arrives at the destination first, but a
+     * passenger does not wait for it if a bus that comes sooner gets them there less than
+     * WAIT_SAVING_MIN minutes later. With skipFull, full buses are left out.
+     */
+    private int pickBus(int[][] t, boolean skipFull) {
+        int fastest = -1;
+        for (int i = 0; i < busCount; i++) {
+            if (t[i] == null || (skipFull && buses[i].isFull())) continue;
+            if (fastest < 0 || t[i][2] < t[fastest][2]) fastest = i;
+        }
+        if (fastest < 0) return -1;
+        int pick = fastest;
+        for (int i = 0; i < busCount; i++) {
+            if (t[i] == null || (skipFull && buses[i].isFull())) continue;
+            if (t[i][2] - t[fastest][2] < WAIT_SAVING_MIN && t[i][0] < t[pick][0]) pick = i;   // comes sooner, nearly as fast
+        }
+        return pick;
+    }
+
+    private LoopBus[] chooseBus(String pid, String did, Route[] pathOut) throws BusFullException {
+        int[][] t = tripTimes(pid, did);
+        int any = pickBus(t, false);       // Reassignment rule: the best bus if seats did not matter
+        int free = pickBus(t, true);
+        if (any < 0)
             throw new BusFullException("No shuttle is running on the loop right now.");
-        if (chosen == null)
+        if (free < 0)
             throw new BusFullException("All active shuttles are at 100% capacity. Please try again in a few minutes.");
-        return new LoopBus[] { chosen, nearestAny };
+        pathOut[0] = drivePath(buses[free], pid);
+        return new LoopBus[] { buses[free], buses[any] };
     }
 
     // =====================================================================
-    // Compare Nearby Stops
+    // On-board registration (rode without booking)
     // =====================================================================
 
     /**
-     * Compare Nearby Stops: a student between two stops gives the walking time to
-     * each and the destination. For each stop, every active bus with a free seat is
-     * checked: the student can only catch it if it arrives after they have walked
-     * there; otherwise they wait for that bus's next lap. Returns {option A, option B,
-     * best} (best is A or B, or null when no bus can be caught from either stop).
+     * Stops a passenger already on a bus can choose to get off at: every stop of the bus's loop
+     * in driving order from where the bus is now (the stop it is at is left out). Empty if the
+     * bus is unknown or not in service.
      */
-    public synchronized StopOption[] compareStops(String stopA, String walkA, String stopB, String walkB, String dropoff)
-            throws InvalidStopSelectionException, InvalidInputException {
-        int a = findStopIndex(stopA), b = findStopIndex(stopB), d = findStopIndex(dropoff);
-        if (a < 0 || b < 0 || d < 0) throw new InvalidStopSelectionException("Please choose two stops and a destination.");
-        if (a == b) throw new InvalidStopSelectionException("Choose two different stops to compare.");
-        if (a == d || b == d)
-            throw new InvalidStopSelectionException("The destination must be different from both stops you compare.");
-        StopOption optA = bestOptionFrom(stops[a].getStopId(), parseWalk(walkA), stops[d].getStopId());
-        StopOption optB = bestOptionFrom(stops[b].getStopId(), parseWalk(walkB), stops[d].getStopId());
-        StopOption best = null;
-        if (optA.isBetterThan(optB)) best = optA;
-        else if (optB.hasBus()) best = optB;
-        return new StopOption[] { optA, optB, best };
+    public synchronized String[] dropoffChoices(String plate) {
+        LoopBus bus = findBus(plate);
+        if (bus == null || !bus.isActive()) return new String[0];
+        ShuttleRoute line = findShuttleRoute(bus.getRouteCode());
+        if (line == null) return new String[0];
+        int len = line.getStopCount();
+        int pos = line.indexOf(bus.getCurrentStopId());
+        String[] out = new String[len];
+        int n = 0;
+        for (int step = 1; step <= len; step++) {
+            String id = line.getStopId(((pos < 0 ? 0 : pos) + step) % len);
+            if (!id.equals(bus.getCurrentStopId())) out[n++] = id;
+        }
+        String[] result = new String[n];
+        for (int i = 0; i < n; i++) result[i] = out[i];
+        return result;
     }
 
-    private int parseWalk(String text) throws InvalidInputException {
+    /**
+     * A passenger who got on a bus without booking tells the system where they get off.
+     * A booking is created straight away as BOARDED (pickup = where the bus is now), so the
+     * drop-off becomes a STOP in the driver's queue and no skip or shortcut misses it.
+     */
+    public synchronized Booking registerOnBoard(String passengerId, String plate, String dropoffId)
+            throws InvalidInputException, InvalidStopSelectionException, DuplicateBookingException {
+        Booking existing = getActiveBooking(passengerId);
+        if (existing != null)
+            throw new DuplicateBookingException("You already have an active booking (" + existing.getBookingId() + ", "
+                    + existing.getStatus() + ").");
+        LoopBus bus = findBus(plate);
+        if (bus == null || !bus.isActive())
+            throw new InvalidInputException("Bus " + clean(plate) + " was not found or is not in service. Check the plate number on the bus.");
+        int d = findStopIndex(dropoffId);
+        if (d < 0) throw new InvalidStopSelectionException("Please choose where you are getting off.");
+        String did = stops[d].getStopId();
+        if (did.equals(bus.getCurrentStopId()))
+            throw new InvalidStopSelectionException("The bus is at " + stops[d].getName() + " now. Choose a stop further on.");
+        ShuttleRoute line = findShuttleRoute(bus.getRouteCode());
+        if (line == null || !line.serves(did))
+            throw new InvalidStopSelectionException("Bus " + bus.getPlateNumber() + " does not go to " + stops[d].getName() + ".");
+        // no "bus full" check: the passenger is already on this bus, so there is nothing to refuse
+        Booking bk = new Booking("BK" + nextBookingNo, passengerId, bus.getCurrentStopId(), did, bus.getPlateNumber(),
+                Booking.BOARDED, etaMinutes(bus, busPath(bus, did)), now(), "Registered on board (got on without booking)");
+        nextBookingNo++;
         try {
-            int m = Integer.parseInt(clean(text));
-            if (m < 0 || m > 60) throw new InvalidInputException("Walking time must be 0 to 60 minutes.");
-            return m;
-        } catch (NumberFormatException e) {
-            throw new InvalidInputException("Walking time must be a whole number of minutes.");
+            addBooking(bk);
+        } catch (InvalidInputException e) {
+            throw new InvalidStopSelectionException(e.getMessage()); // cannot normally happen
         }
-    }
-
-    /** The bus that gets the student from this stop to the destination soonest. */
-    private StopOption bestOptionFrom(String stopId, int walk, String dropoff) {
-        StopOption best = new StopOption(stopId, walk, null, null, -1, -1, 0);
-        for (int i = 0; i < busCount; i++) {
-            LoopBus bus = buses[i];
-            if (!bus.isActive() || bus.isFull()) continue;
-            ShuttleRoute line = findShuttleRoute(bus.getRouteCode());
-            if (line == null || !line.servesTrip(stopId, dropoff)) continue;
-            int arrives = etaMinutes(bus, busPath(bus, stopId));
-            int ride = etaMinutes(bus, loopPath(line, stopId, dropoff));
-            if (arrives < 0 || ride < 0) continue;
-            int lap = (int) Math.ceil(lapKm(line) / bus.getSpeedKmh() * 60.0 + line.getStopCount() * bus.getMinutesPerStop());
-            while (arrives < walk) arrives += lap;      // missed it: catch it on its next lap
-            StopOption o = new StopOption(stopId, walk, bus.getPlateNumber(), line.getCode(), arrives, ride, bus.getFreeSeats());
-            if (o.isBetterThan(best)) best = o;
-        }
-        return best;
+        // one more person on board; never above capacity, because the camera may already have counted them
+        bus.setOnboard(Math.min(bus.getOnboard() + 1, bus.getCapacity()));
+        bk.setBoardedClock(bus.getDriveMinutes());
+        log(bus.getPlateNumber(), "On board without booking: " + bk.getBookingId() + " gets off at " + stops[d].getName());
+        save();
+        return bk;
     }
 
     /** The passenger's most recent booking of any status, or null. */
@@ -1106,6 +1559,7 @@ public class TransitSystem {
         }
         chosen.reserveSeat();
         bk.setBookedClock(chosen.getDriveMinutes());     // start measuring the wait
+        promise(bk);
         log(chosen.getPlateNumber(), "New booking " + bk.getBookingId() + ": " + stops[p].getName() + " -> "
                 + stopName(legEnd) + (note.isEmpty() ? "" : " (" + note + ")")
                 + (second == null ? "" : ", then " + second.getBookingId() + " to " + stops[d].getName()));
@@ -1133,6 +1587,7 @@ public class TransitSystem {
                 bk.setNote("Connecting bus" + (pick[1] != pick[0] ? " (reassigned: " + pick[1].getPlateNumber() + " is full)" : ""));
                 pick[0].reserveSeat();
                 bk.setBookedClock(pick[0].getDriveMinutes());
+                promise(bk);
                 log(pick[0].getPlateNumber(), "Connecting trip " + bk.getBookingId() + " assigned at " + stopName(bk.getPickupStopId()));
                 assigned++;
             } catch (BusFullException e) {
@@ -1198,6 +1653,92 @@ public class TransitSystem {
             if (bk.getNumber() > max) max = bk.getNumber();
         }
         nextBookingNo = max + 1;
+    }
+
+    // =====================================================================
+    // Punctuality with shortcuts (business rules 28-29)
+    // =====================================================================
+
+    /**
+     * Rule 28: the earliest minutes this bus can reach a stop. It visits the stops it must serve first in
+     * order (like the driver queue) and on each part takes the shortcut whenever the driver would be offered
+     * one (the same test as shortcutOffer). Taking a shortcut can therefore never make the bus earlier than this.
+     */
+    public synchronized int fastestEtaMinutes(LoopBus b, String targetId) {
+        if (b == null) return -1;
+        if (targetId.equals(b.getCurrentStopId())) return 0;
+        ShuttleRoute line = findShuttleRoute(b.getRouteCode());
+        String[][] q = getDriverQueue(b.getPlateNumber());
+        String at = b.getCurrentStopId();
+        double km = 0;
+        int stopsMade = 0;
+        boolean first = true;
+        for (int i = 0; i < q.length; i++) {
+            if (!q[i][2].equals("STOP") || q[i][0].equals(at)) continue;
+            String next = q[i][0];
+            Route along = line == null ? null : loopPath(line, at, next);
+            Route shortWay = shortestPath(at, next);
+            if (along == null && shortWay == null) return etaMinutes(b, busPath(b, targetId));
+            Route use = along == null ? shortWay : along;
+            boolean offered = shortcutMode && shortWay != null && along != null
+                    && along.getTotalKm() - shortWay.getTotalKm() >= b.getMinShortcutKm()
+                    && !(first && next.equals(b.getDeclinedTo()));
+            if (offered || (first && shortcutMode && next.equals(b.getShortcutTo()))) use = shortWay;
+            km += use.getTotalKm();
+            first = false;
+            at = next;
+            if (next.equals(targetId))
+                return (int) Math.ceil(km / b.getSpeedKmh() * 60.0 + stopsMade * b.getMinutesPerStop());
+            stopsMade++;
+        }
+        return etaMinutes(b, busPath(b, targetId));      // not a required stop (e.g. the bus is full): no shortcut
+    }
+
+    /** Rule 28: at booking the passenger is told to be at the stop by the earliest time the bus can come. */
+    private void promise(Booking bk) {
+        LoopBus b = findBus(bk.getBusPlate());
+        int min = fastestEtaMinutes(b, bk.getPickupStopId());
+        if (min >= 0) bk.setBeBy(System.currentTimeMillis() + min * 60000L);
+    }
+
+    /** "Be at the stop by" as HH:mm, or "" when there is no promise. */
+    public static String clockText(long millis) {
+        if (millis <= 0) return "";
+        return new java.text.SimpleDateFormat("HH:mm").format(new java.util.Date(millis));
+    }
+
+    /** {earliest, latest} minutes until the bus reaches the pickup: with every shortcut, and along the loop. */
+    public synchronized int[] arrivalRange(Booking bk) {
+        if (bk == null || !Booking.CONFIRMED.equals(bk.getStatus())) return null;
+        LoopBus b = findBus(bk.getBusPlate());
+        if (b == null) return null;
+        int early = fastestEtaMinutes(b, bk.getPickupStopId());
+        int late = Math.max(early, liveEtaMinutes(bk));
+        return new int[] { early, late };
+    }
+
+    /**
+     * Rule 29: on every update, if a waiting passenger's bus can now arrive at least a minute before the
+     * promised time (a stop ahead was cancelled, the bus drove faster than expected, ...), the promise moves
+     * earlier and the website tells the passenger "your bus is coming early".
+     */
+    private void checkEarlier(long now) {
+        for (int i = 0; i < bookingCount; i++) {
+            Booking bk = bookings[i];
+            if (!Booking.CONFIRMED.equals(bk.getStatus()) || bk.getBeBy() <= 0) continue;
+            LoopBus b = findBus(bk.getBusPlate());
+            if (b == null || b.getCurrentStopId().equals(bk.getPickupStopId())) continue;
+            int min = fastestEtaMinutes(b, bk.getPickupStopId());
+            if (min < 0) continue;
+            long can = now + min * 60000L;
+            if (can <= bk.getBeBy() - 60000L) {
+                bk.setBeBy(can);
+                bk.movedEarlier();
+                log(b.getPlateNumber(), "Coming early: " + bk.getBookingId() + " now be at "
+                        + stopName(bk.getPickupStopId()) + " by " + clockText(can));
+                save();
+            }
+        }
     }
 
     // =====================================================================
@@ -1348,6 +1889,7 @@ public class TransitSystem {
         // Compare the official route with the road actually driven from the last stop served:
         // every route stop passed without stopping is skipped, and a shortcut saves distance.
         String from = bus.getSegmentFrom() != null ? bus.getSegmentFrom() : bus.getCurrentStopId();
+        String leftStopId = bus.getCurrentStopId();
         ShuttleRoute line = findShuttleRoute(bus.getRouteCode());
         Route routeWay = line == null ? null : loopPath(line, from, targetId);
         int skipped = routeWay != null ? routeWay.getStopsPassed() : queueSkips;
@@ -1369,9 +1911,14 @@ public class TransitSystem {
             drivenKm = (before == null ? 0 : before.getTotalKm()) + (shortWay == null ? 0 : shortWay.getTotalKm());
         }
         bus.addDriveMinutes(drivenKm / bus.getSpeedKmh() * 60.0 + bus.getMinutesPerStop());
+        // the road just driven, stop by stop, so the map moves the bus along the streets (a shortcut too)
+        Route driven = tookShortcut ? shortestPath(leftStopId, targetId)
+                : (line == null ? shortestPath(leftStopId, targetId) : loopPath(line, leftStopId, targetId));
+        bus.setLastLeg(stopIds(driven));
         bus.setCurrentStopId(targetId);
         bus.setSegmentFrom(targetId);           // the next part of the drive starts here
         bus.setShortcutTo(null);                // an advisory is only for one stretch
+        leaveStopCheck(bus, leftStopId);
         bus.setDeclinedTo(null);
 
         int dropped = 0;
@@ -1400,6 +1947,8 @@ public class TransitSystem {
                 bk.setStatus(Booking.BOARDED);
                 bus.boardOne();
                 boarded++;
+                CampusUser rider = findUser(bk.getPassengerId());
+                if (rider instanceof StudentUser && ((StudentUser) rider).getMatricNo().equals("SIMULATED")) bk.setCheckIn("SIM");
                 if (bk.getBookedClock() >= 0) {
                     waitTotal += Math.max(0, bus.getDriveMinutes() - bus.getMinutesPerStop() - bk.getBookedClock());
                     waitCount++;
@@ -1430,15 +1979,44 @@ public class TransitSystem {
 
         String[][] queue = getDriverQueue(plate);
         for (int i = 0; i < queue.length; i++) {
+            BusStop s = findStop(queue[i][0]);
+            boolean near = s != null && metresBetween(lat, lon, s.getLatitude(), s.getLongitude()) <= GPS_ARRIVE_METRES;
             if (queue[i][2].equals("STOP")) {
-                BusStop s = findStop(queue[i][0]);
-                if (metresBetween(lat, lon, s.getLatitude(), s.getLongitude()) <= GPS_ARRIVE_METRES) {
-                    return "[GPS] " + driveToNextStop(plate);
-                }
+                if (near) return "[GPS] " + driveToNextStop(plate);
+                return null;
+            }
+            if (near) {
+                // driving past a stop with nobody to pick up or drop off: the bus is now there, like in the
+                // simulation, so the passengers' tickets, "stops away" and the ETA move on with it
+                if (bus.getSegmentFrom() == null) bus.setSegmentFrom(bus.getCurrentStopId());
+                bus.setCurrentStopId(queue[i][0]);
+                save();
                 return null;
             }
         }
         return null;
+    }
+
+    /** The stop IDs of a path, in order (empty for no path). */
+    /**
+     * Simulation: how long the bus needs for the leg it just drove, at the same steady pace the map draws it
+     * (8 seconds per km). A normal one-stop hop fits in one 15-second step; a 5 km shortcut takes about 40 seconds,
+     * so the bus does not race across campus to keep up with the next step.
+     */
+    private long legMillis(String[] leg) {
+        double km = 0;
+        for (int i = 0; i + 1 < leg.length; i++) {
+            Route r = shortestPath(leg[i], leg[i + 1]);
+            if (r != null) km += r.getTotalKm();
+        }
+        return (long) (km * 8000 * 1.1) + 2000;   // a little extra: road shapes are a bit longer, and the map polls every 2 s
+    }
+
+    private String[] stopIds(Route r) {
+        if (r == null) return new String[0];
+        String[] ids = new String[r.getLength()];
+        for (int i = 0; i < ids.length; i++) ids[i] = stops[r.getStopIndex(i)].getStopId();
+        return ids;
     }
 
     /** Haversine distance in metres. */
@@ -1473,7 +2051,12 @@ public class TransitSystem {
      * counted, a STOP is served with driveToNextStop(). Buses with no demand wait.
      */
     public synchronized void simulateStep() {
+        tickChecks();
         if (!simulationMode) return;
+        // the checks above run on every 5-second tick; buses (and new simulated bookings) only every SIM_STEP_MILLIS
+        long now = System.currentTimeMillis();
+        if (now - lastSimMove < SIM_STEP_MILLIS) return;
+        lastSimMove = now;
         // 1. random demand
         if (Math.random() < 0.45) {
             StudentUser rider = randomSimRider();
@@ -1495,24 +2078,160 @@ public class TransitSystem {
         for (int i = 0; i < busCount; i++) {
             LoopBus bus = buses[i];
             if (!bus.isActive() || bus.isGpsLive()) continue;
+            if (now < bus.getBusyUntil()) continue;          // still driving a long shortcut (see legMillis)
             String[][] queue = getDriverQueue(bus.getPlateNumber());
             if (queue.length == 0) continue;                 // no demand: the bus waits
             try {
                 if (shortcutOffer(bus) != null) {
                     bus.setShortcutTo(nextRequiredStop(bus.getPlateNumber()));   // simulated drivers take every shortcut
                     driveToNextStop(bus.getPlateNumber());
+                    simulateCctv(bus);
                 } else if (queue[0][2].equals("STOP") || bus.getShortcutTo() != null) {
                     driveToNextStop(bus.getPlateNumber());
+                    simulateCctv(bus);
                 } else {
                     if (bus.getSegmentFrom() == null) bus.setSegmentFrom(bus.getCurrentStopId());
+                    bus.setLastLeg(new String[] { bus.getCurrentStopId(), queue[0][0] });
                     bus.setCurrentStopId(queue[0][0]);        // pass a route stop with no demand
                 }
+                bus.setBusyUntil(now + legMillis(bus.getLastLeg()));
             } catch (InvalidInputException e) {
                 // bus went out of service meanwhile
             }
         }
         assignWaitingLegs();
         save();
+    }
+
+    /** Simulation mode: a bus moves one stop every 15 seconds, so a demo can show check-in and the camera check. */
+    public static final long SIM_STEP_MILLIS = 15000;
+    private long lastSimMove = 0;
+
+    /** Member 3's simulated CCTV sensors (simulation mode only). */
+    private OccupancySensorSimulator sensors = new OccupancySensorSimulator();
+
+    /**
+     * Simulated CCTV after a bus serves a stop: the sensor simulator adds random walk-on riders and
+     * people getting off, the way a real camera would see them. The reading then goes through the
+     * same cross-check as the phone camera.
+     */
+    private void simulateCctv(LoopBus bus) {
+        if (Math.random() > 0.35) return;              // cameras report every few stops
+        String[] names = { stopName(bus.getCurrentStopId()) };
+        int[] walkOns = { (int) (Math.random() * 6) }; // unbooked riders at this stop (0-5)
+        sensors.updateOccupancy(bus.getPlateNumber(), bus.getOnboard(), bus.getCapacity(), 0, names, walkOns);
+        int seen = sensors.getCurrentSeatsUsed(bus.getPlateNumber());
+        if (seen < 0 || seen > bus.getCapacity()) return;
+        try {
+            updateOccupancy(bus.getPlateNumber(), seen, 0);
+        } catch (InvalidInputException e) {
+            // reading out of range: ignore it, like a dropped camera frame
+        }
+    }
+
+    // =====================================================================
+    // Demand forecast (predictive operations)
+    // =====================================================================
+
+    /** A stop with at least this many people waiting right now is flagged as crowded. */
+    public static final int CROWDED_STOP = 5;
+
+    /** Bookings per hour of the day (index 0-23), from all bookings so far (the demand history). */
+    public synchronized int[] bookingsByHour() {
+        int[] hours = new int[24];
+        for (int i = 0; i < bookingCount; i++) {
+            int h = hourOf(bookings[i].getCreatedAt());
+            if (h >= 0) hours[h]++;
+        }
+        return hours;
+    }
+
+    private static int hourOf(String createdAt) {
+        try {
+            return Integer.parseInt(createdAt.substring(11, 13));
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Peak hours: hours with at least 1.5 times the average bookings of the hours that have any
+     * bookings (and at least 3 bookings). Returned busiest first.
+     */
+    public synchronized int[] peakHours() {
+        int[] hours = bookingsByHour();
+        int used = 0, total = 0;
+        for (int h = 0; h < 24; h++) if (hours[h] > 0) { used++; total += hours[h]; }
+        int[] peaks = new int[24];
+        int n = 0;
+        if (used == 0) return new int[0];
+        double average = (double) total / used;
+        for (int h = 0; h < 24; h++) if (hours[h] >= 3 && hours[h] >= average * 1.5) peaks[n++] = h;
+        // busiest first (insertion sort on plain arrays)
+        for (int i = 1; i < n; i++) {
+            int h = peaks[i], j = i - 1;
+            while (j >= 0 && hours[peaks[j]] < hours[h]) { peaks[j + 1] = peaks[j]; j--; }
+            peaks[j + 1] = h;
+        }
+        int[] result = new int[n];
+        for (int i = 0; i < n; i++) result[i] = peaks[i];
+        return result;
+    }
+
+    /** The pickup stop with most bookings in a given hour, or null. */
+    public synchronized String busiestStopInHour(int hour) {
+        int[] counts = new int[stopCount];
+        for (int i = 0; i < bookingCount; i++) {
+            if (hourOf(bookings[i].getCreatedAt()) != hour) continue;
+            int s = findStopIndex(bookings[i].getPickupStopId());
+            if (s >= 0) counts[s]++;
+        }
+        int best = -1;
+        for (int i = 0; i < stopCount; i++) if (counts[i] > 0 && (best < 0 || counts[i] > counts[best])) best = i;
+        return best < 0 ? null : stops[best].getStopId();
+    }
+
+    /** "8 AM" style label for an hour. */
+    public static String hourLabel(int h) {
+        return (h % 12 == 0 ? 12 : h % 12) + (h < 12 ? " AM" : " PM");
+    }
+
+    /**
+     * Forecast lines for Dispatch, the report and the AI advisor: each peak hour with its busiest
+     * stop and a recommendation, a warning when a peak starts within the next hour, and stops that
+     * are crowded right now.
+     */
+    public synchronized String[] demandForecast() {
+        int[] hours = bookingsByHour();
+        int[] peaks = peakHours();
+        String[] lines = new String[peaks.length + stopCount + 2];
+        int n = 0;
+        int now = clock().getHour();
+        for (int i = 0; i < peaks.length; i++) {
+            int h = peaks[i];
+            if (h == now || h == (now + 1) % 24) {
+                String stop = busiestStopInHour(h);
+                lines[n++] = "PEAK SOON: " + hourLabel(h) + " - " + hourLabel((h + 1) % 24) + " is a peak hour ("
+                        + hours[h] + " bookings so far)" + (stop == null ? "" : ", busiest at " + stopName(stop))
+                        + ". Have every bus in service" + (stop == null ? "." : " and send an express bus towards " + stopName(stop) + " before it starts.");
+            }
+        }
+        for (int i = 0; i < peaks.length && i < 3; i++) {
+            int h = peaks[i];
+            String stop = busiestStopInHour(h);
+            lines[n++] = "Peak " + hourLabel(h) + " - " + hourLabel((h + 1) % 24) + ": " + hours[h] + " bookings"
+                    + (stop == null ? "" : ", busiest pickup " + stopName(stop))
+                    + ". Recommendation: start an extra bus " + (stop == null ? "" : "towards " + stopName(stop) + " ")
+                    + "15 minutes before " + hourLabel(h) + ".";
+        }
+        for (int i = 0; i < stopCount; i++) {
+            int w = waitingAt(stops[i].getStopId());
+            if (w >= CROWDED_STOP) lines[n++] = "CROWDED NOW: " + w + " people waiting at " + stops[i].getName() + ".";
+        }
+        if (n == 0) lines[n++] = "No peak hours found yet: more bookings are needed to see a pattern.";
+        String[] result = new String[n];
+        for (int i = 0; i < n; i++) result[i] = lines[i];
+        return result;
     }
 
     /** A random simulated rider with no open trip, or null. */
@@ -1638,6 +2357,20 @@ public class TransitSystem {
         sb.append(String.format("  Estimated fuel saved: %.2f L (%.2f L per skipped stop + %.2f L per km saved)%n", fuel,
                 FUEL_PER_SKIP_LITRES, FUEL_PER_KM_LITRES));
         sb.append(String.format("  Estimated CO2 avoided: %.2f kg (%.2f kg per litre of diesel)%n%n", co2, CO2_PER_LITRE_KG));
+        sb.append("DEMAND FORECAST (from the booking history)\n");
+        String[] forecast = demandForecast();
+        for (int i = 0; i < forecast.length; i++) sb.append("  ").append(forecast[i]).append("\n");
+        sb.append("\nCCTV CHECKS (camera count vs boarding tally, flagged when they differ by ").append(CCTV_TOLERANCE).append(" or more)\n");
+        int checked = 0;
+        for (int i = 0; i < busCount; i++) {
+            LoopBus b = buses[i];
+            if (b.getCctvCount() < 0) continue;
+            checked++;
+            sb.append(String.format("  %-10s %s camera %d, tally %d%s%n", b.getPlateNumber(), b.getCctvTime(), b.getCctvCount(),
+                    b.getTallyCount(), cctvMismatch(b) ? "  <== MISMATCH" : "  ok"));
+        }
+        if (checked == 0) sb.append("  No camera readings yet.\n");
+        sb.append("\n");
         sb.append("PASSENGER TIME (measured on the buses' driving clocks)\n");
         if (waitCount == 0) {
             sb.append("  No passenger has boarded yet.\n\n");

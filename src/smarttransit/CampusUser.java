@@ -7,8 +7,8 @@ import java.security.SecureRandom;
 
 /**
  * Parent of all accounts. Every subclass overrides the four abstract methods,
- * so ConsoleMenu, the Swing GUI and the web server can treat any account as a
- * plain User and still get role-specific behaviour (polymorphism).
+ * so the web server can treat any account as a
+ * plain CampusUser and still get role-specific behaviour (polymorphism).
  */
 public abstract class CampusUser {
     protected String userId;
@@ -74,7 +74,7 @@ public abstract class CampusUser {
     /** Title shown at the top of this user's dashboard. */
     public abstract String getDashboardTitle();
 
-    /** Text-menu options for this role (shown by ConsoleMenu). */
+    /** The main actions for this role (sent to the website with the login reply). */
     public abstract String[] getMenuOptions();
 
     /** One line for users.txt: ROLE|id|name|password|extra */

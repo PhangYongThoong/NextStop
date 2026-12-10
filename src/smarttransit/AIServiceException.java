@@ -4,7 +4,7 @@ package smarttransit;
  * Member 3 - Custom exception thrown when the AI service cannot be reached
  * (missing API key, no internet, or a bad HTTP response).
  *
- * Carries a reasonCode so the GUI can show WHY the AI call failed:
+ * Carries a reasonCode so the website can show WHY the AI call failed:
  * NO_KEY, NO_INTERNET, BAD_RESPONSE, EMPTY_PROMPT, UNKNOWN.
  * Fully backwards compatible: existing code that only uses getMessage() is unaffected.
  */

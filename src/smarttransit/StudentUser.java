@@ -78,7 +78,7 @@ public class StudentUser extends CampusUser {
             "View my booking",
             "Cancel my booking",
             "Ask the AI Commuter Assistant",
-            "Compare two nearby stops"
+            "I'm on a bus without a booking"
         };
     }
 

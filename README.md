@@ -4,12 +4,12 @@ WIX1002 FOP project and ILMUCode Hackathon, G04, Track 2: Campus Life & Student 
 
 **One website for passengers and drivers.** Both open the same website in a
 browser; there is nothing to install. It shows different screens depending on who logs in. On a phone it
-fills the screen like an app, and on a laptop it becomes a dashboard with the map on the right. The Java Swing GUI and the Scanner text menu from the report still work.
+fills the screen like an app, and on a laptop it becomes a dashboard with the map on the right. The website is the program's GUI (the text menu was removed in 6.6).
 
 | Who | What they see |
 |---|---|
-| Passenger | Live map, booking sheet (A and B with the next bus and its free seats), **Compare nearby stops**, ticket with live ETA ring, Loop page, AI assistant, trip history |
-| Driver | Live map of their route, STOP / SKIP queue, "Drive to next required stop", live GPS, **AI passenger camera**, start / end shift. Drivers also **run the fleet**: KPIs, demo mode and simulation switches, add a bus, all bookings, report, charts and the AI Dispatch Advisor |
+| Passenger | Live map, booking sheet (A and B with the next bus and its free seats), ticket with live ETA ring, Loop page, AI assistant, trip history |
+| Driver | Live map of their route, STOP / SKIP queue, the bus moves by live GPS or simulation, **AI passenger camera**, start / end shift. Drivers also **run the fleet**: KPIs, demo mode and simulation switches, add a bus, all bookings, report, charts and the AI Dispatch Advisor |
 
 **There is no separate admin / transport-office account (removed in 2.4).** Every driver can add buses and use the
 fleet tools, but a driver can only **end the shift of, or remove, their own bus**. If a driver removes their bus,
@@ -27,24 +27,224 @@ Design: "Modern Transit", with the map full screen and panels sliding up from th
 The ☀️/🌙 button switches between light and dark mode, and the app remembers the choice.
 
 The backend follows the report: plain Java (JDK 17+), **arrays with counters and no Collections**,
-pipe-delimited `.txt` files, custom exceptions, the `User` and `DashboardPanel` hierarchies, Dijkstra on a
+pipe-delimited `.txt` files, custom exceptions, the `CampusUser` and `LoopBus` hierarchies, Dijkstra on a
 `double[][]` distance matrix, and `AIHelper` with hand-written JSON. **No external Java libraries are used.**
 
-### New in 4.9: put the website online for everyone (Render)
-`Dockerfile` + "cloud mode": when the host sets the `PORT` environment variable, `WebServer` opens just that port with
-plain HTTP (the host adds HTTPS, so phones need no certificate), and settings such as `API_KEY` can come from environment
-variables instead of `config.txt`. On your laptop nothing changes. Steps:
-1. Upload this version to GitHub (the `Dockerfile` must be in the top folder of the repo).
-2. Go to **render.com** → *Get Started* → sign up with **GitHub**.
-3. **New + → Web Service** → pick your NextStop repo (allow Render to see it if asked; private repos are fine).
-4. Render finds the Dockerfile. Choose a name (it becomes `https://<name>.onrender.com`), region **Singapore**,
-   instance type **Free**.
-5. Under **Environment Variables** add `API_KEY` = your ILMU key (optional: `BASE_URL`, `MODEL`). Never put the key on GitHub.
-6. Click **Deploy Web Service**. The first build takes a few minutes; when the log says
-   "NextStop web server is running in cloud mode", open the link on any phone or laptop.
-- Free plan: the site sleeps after a while with no visitors; the first visit then takes about a minute. Open it a few
-  minutes before a demo. Bookings made online reset to the demo data when the service restarts or redeploys.
-- Every push to GitHub redeploys automatically. Times use Malaysia time (`-Duser.timezone=Asia/Kuala_Lumpur`).
+### New in 7.7: buses never "fly" on the map
+- **Steady pace:** every bus move on the map goes at one speed along the roads (1 km takes 8 s). Before, every move was
+  squeezed into at most 13 s, so a long shortcut to or from API (4-6 km) raced across campus.
+- **Simulation:** after a long leg the bus waits on the road until it would really have arrived before its next move
+  (`TransitSystem.legMillis`, `LoopBus.busyUntil`). If a new move still comes early, the map finishes the current road first.
+- **Missed updates:** if the map skipped a poll (phone screen off, app in the background, a failed request), it fills the
+  gap with the shortest road path (`roadPath` in common.js) instead of a straight line.
+
+### New in 7.6: route picker stays put
+- **Driver map:** opening the *All routes* menu no longer moves the button; the menu opens under it, lined up on the right,
+  and the A / B rows line up.
+
+### New in 7.5: small fixes
+- **My trips (passenger Profile):** the 3 latest trips, then a **▾ Show all N trips** button under the list; when open, all
+  trips show and the button moves to the bottom as **▴ Show fewer** (before, the "Show all" title stayed in the middle).
+- **Driver map:** the *All routes* picker sits in the top-right corner (the top bar is empty since 7.4).
+
+### New in 7.4: simpler driver page, cleaner log-in, slower bus moves
+- **Driver Profile tab** (4 tabs now: Drive · Camera · Dispatch · Profile; drivers no longer have the Loop tab, the stop
+  queue already lists their stops): name, ID and plate; Language and Dark mode; **My bus** (plate, loop, Standard or
+  Express, seats); **End shift**; Log out. The top of the driver page keeps only the route picker.
+- **Simpler Drive card:** "No stops yet / Wait here for new bookings." in one place; one line for the load
+  ("👥 6 / 30 on board · 0 booked") instead of the bus header and three boxes; **▶ Start shift** appears on the Drive card
+  only when the driver is off duty; the "how to move the bus" hint is small grey text.
+- **Log-in page:** no language or dark-mode buttons, and always light. The user's choice (Profile) comes back after log-in.
+- **Slower bus moves on the map:** a bus drives at a steady map speed (about 1 km every 8 seconds, 3 to 13 seconds a move,
+  gentle start and stop) instead of jumping in 2 seconds, so in simulation it is seen driving most of the 15-second step.
+
+### New in 7.3: first-time guide, Profile tab, smoother bus moves
+- **First-time guide (passengers):** after "No, I want to book a ride" (or at once if they already have a booking), a
+  short tour dims the page and points at the real buttons one at a time: Pickup / Drop-off, Best bus, Book shuttle,
+  Loop, Profile and ❓. *Skip / Back / Next*, English and BM. It shows once per account on that browser; the **❓** button
+  at the top of the Ride map plays it again.
+- **Profile tab** (was Trips): name, ID and matric number; **Settings** with Language (English | BM) and a Dark mode
+  switch; the 3 latest trips (*Show all* for the rest); the recovery code; **Log out**. For passengers the top of the
+  page now only has ❓, so the map has more room. Drivers keep the name, BM, 🌙 and log-out buttons at the top.
+- **Buses follow the road on a shortcut.** Before, a bus taking a shortcut flew to the next stop in a straight line, and
+  a bus arriving at a stop where another bus waited jumped straight into the "2 buses" bubble. Java now sends the stops
+  of the road each bus just drove (`leg`), and the map moves the bus along those streets, then groups it.
+
+### New in 7.2: map on the Loop page
+- **Loop tab:** pressing **A** or **B** shows a map of that loop only (its line along the real roads, its stops with UM
+  Central bigger, and the buses running on it now) above the list of stops. Tap a stop or bus on the map to see its name.
+
+### New in 7.1: cleaner maps
+- **Passenger map:** the *All routes / A / B* picker (top right) was removed. Passengers always see both loops as thin
+  lines with their own trip drawn on top, so the map never gets messy. Drivers keep the picker.
+- **Driver map:** never shows the 📍 pickup / drop-off pins (they are for passengers only). Before, pins from a passenger
+  who logged out on the same browser could stay on the driver's map.
+
+### New in 7.0: simpler for new users
+- **Simpler ticket.** One big line says what to do now (*Be at KK12 by 10:41* / *On board. Getting off at KK8 / KK10
+  (about 2 min)*), four steps show the progress (Booked → Bus coming → On board → Arrived), and the rest (status, booking
+  ID, stop list, assistant, "different bus") is under **Details**. Alerts such as *Not your bus* sit at the top.
+- **One recommended bus** on the booking sheet (bus, arrival time, wait and seats); the other choices are under *Other options*.
+- **Plain words:** BOOKED, ON BOARD, DIDN'T COME, NO STOP, "Not sure they're on board" for the driver.
+- **The stop list moves with the bus.** On board, the stops already passed fold into one line (*✓ Passed: UM Central*)
+  and the bus's stop is marked *🚌 bus here*. With live GPS, driving within 50 m of a stop with nobody to pick up or drop off
+  now counts as passing it (as in simulation), so the list, *stops away* and the ETA move on too.
+- **Compare nearby stops was removed** (the ⚖️ button, `/api/passenger/compare`, `compareStops()` and the `StopOption`
+  class), to keep the Ride page short.
+
+### New in 6.9: unconfirmed riders on the driver card
+- When the camera counts fewer people than booked and more riders than that did not check in, nobody can tell who is
+  missing, so they become *unconfirmed* (6.3). The driver card now lists them in an **Unconfirmed riders** card:
+  ❔ *Siti · from KK9 · gets off at KK3/KK4/KK7: asked before that stop*, ⏳ *Ahmad · asking now: getting off at UM
+  Central? (24 s)*, ✓ *confirmed: on board to UM Central*, or ✗ *no answer: no-show, no stop at KK3/KK4/KK7* (shown for 2
+  minutes). Before, the driver only saw how many were unconfirmed.
+
+### New in 6.8: slower simulation
+- In simulation mode a bus now moves **one stop every 15 seconds** (was 5), so a demo has time to show check-in, the
+  camera check and the shortcut choice. The check-in questions and the "bus coming early" check still run every 5 seconds.
+
+### New in 6.7: no waiting rule, no drive button
+- **The driver never has to wait.** The 6.6 "leave as soon as everyone is on" box ("Waiting for Ahmad (150 m)…", "Leave
+  without them?") and the "missed the bus" check were removed. The bus leaves when it is ready; a passenger who was not
+  there is still found by the camera check (6.3). The "Be at the stop by" promise and "bus coming early" alert stay.
+- **No "Drive to next required stop" button.** The bus moves by itself: in **simulation mode** (Dispatch → ⚙️ Demo
+  settings → Simulation) every bus without live GPS moves to its next required stop every 15 seconds, and with **Live GPS**
+  it arrives automatically within 50 m of the stop. The Next stop card says which one is on ("🤖 Simulation mode…" or
+  "Turn on Live GPS or simulation mode to move the bus"), and the driver gets an "Arrived at …" message at each stop.
+
+### New in 6.6: shortcuts that really save time, website only
+Before, a shortcut could make the bus arrive before the students, so it either left them behind or waited, and the
+shortcut saved nothing. Now:
+- **Be at the stop by the earliest time.** At booking Java works out the earliest the bus can reach your pickup if the
+  driver takes every shortcut it would be offered, and the ticket says **"Be at KK9 by 08:35. The bus usually arrives
+  08:35–08:38."** A shortcut can't make the bus earlier than that, so it never arrives before you.
+- **Bus coming early.** If the bus can now come at least a minute earlier than promised (a booking ahead was cancelled, or
+  it is ahead of time), the promise moves earlier and your phone pops up **"🚌 Your bus is coming early: be at KK9 by
+  08:33"** (vibration, sound and a phone notification if allowed).
+- **Text menu removed.** `Main` starts the website directly (no start menu); `ConsoleMenu` was deleted (27 classes).
+
+### New in 6.5: one website, one package
+- **The Java Swing GUI was removed.** The website (HTML/CSS/JavaScript served by the Java `WebServer`) is the program's
+  GUI, and it already had every feature (shortcut card with the green map preview, check-in, AI camera, wrong-bus switch…).
+  The hackathon brief allows any frontend as long as all processing is in Java, which it is.
+- **The `src/nextstop` package was removed** too: only the Swing driver window used it (for Member 2's shortcut map
+  popup). The website shows the same shortcut advisory on the live map. Now there is one package, `smarttransit`, with no
+  duplicate class names.
+- **Start menu:** press Enter to start the website, 2 for the text menu (6.6 removed the menu: the website starts
+  straight away). The run scripts compile only `src/smarttransit` and start from a clean `out/` folder.
+
+### New in 6.4: shorter loop, arrival times, wrong bus
+- **20-stop loop.** KTM Angkasapuri, Pantai Permai and Bangsar South are no longer NextStop stops: RapidKL T789 already
+  runs between UM and Bangsar South / Pantai Hillpark, so NextStop serves the campus and the student homes in PJ. The lap is
+  **13.9 km instead of 21.8 km** (a bus about every 21 min each way instead of 29). The Loop page tells students going off
+  campus to take RapidKL. Old trips in the demo history that used those stops now use PASUM or Faculty of Engineering.
+- **Truer times.** The time per stop is only counted for stops where the bus really stops (someone boards or gets off);
+  empty stops are skipped and cost nothing. Over all 380 stop pairs the average trip (wait + ride) is now **18 min**
+  (worst 36 min); it was 28 min (worst 62) before these two changes.
+- **A vs B before booking.** Each loop shows when its bus comes *and when you arrive*, e.g.
+  *A: next bus in 12 min · arrive in 21 min* / *B: a bus is at the stop now · arrive in 32 min*. The recommended one is
+  green: *"wait 12 min more, arrive 11 min sooner"*. Rule (Java, used by booking too): take the bus that arrives first,
+  but don't wait for it if a bus that comes sooner arrives less than **10 minutes** later.
+- **Wrong bus.** While you wait, if another bus is at your pickup and yours is not, the ticket shows
+  **"🚫 WXY 1234 is at KK5: not your bus"** with your bus's plate and ETA. Already on the wrong bus? Tap
+  **🔄 I got on a different bus** and type that bus's code (each bus has its own code) or choose its plate. Java cancels the
+  old booking (frees the seat) and books you on the bus you are on with the same drop-off, so it won't skip your stop. If
+  changing at the next stop is at least 10 min faster, it offers *"I'll get off at KK9"*. Typing another bus's code at
+  check-in is caught too: *"That code is for WVA 3456, not your bus. Did you get on WVA 3456?"*
+- **Demo:** P01 books *KK5 → KK11* (the A/B lines show the recommendation; the ticket warns that WXY 1234 at KK5 is
+  not your bus). Log in as D01 (WXY 1234) to see its bus code, then P01 taps *I got on a different bus* and types it.
+
+### New in 6.3: check-in and camera no-show
+- **Check-in:** when the bus is at the pickup, a passenger within 50 m of the stop is checked in automatically. Otherwise
+  they tap **✅ I'm on the bus** (location must be near the stop, or, with no location, they type the **4-digit bus code**
+  shown on the driver's screen, new at every stop). The driver sees each boarded passenger as ✓ or ⚠.
+- **No-show only when the camera says so:** if the camera counts fewer people than booked, the ⚠ passengers get 30 s to
+  answer "Are you on the bus?". Then the driver gets one button, **No-show these N**, when the numbers fit; otherwise the
+  passengers become *unconfirmed* and are asked "Are you getting off at KK9?" before the bus stops there (no answer = no
+  stop, and a shortcut can be offered after the check). If the camera count matches, nothing happens.
+- **Demo:** P01 books *PASUM → KK1*; the driver drives until Ahmad boards; Ahmad taps *I'm on the bus* and types the bus
+  code. For the no-show: P02 boards without checking in; on the Camera tab the driver takes a photo showing fewer
+  people than are booked on board; wait 30 s, then tap *No-show these 1*.
+
+### New in 6.1: "you are here" for every passenger
+Passengers always see their location as a blue dot on the map (when the phone shares its location), with or
+without a booking. The dotted walking route to the pickup is added as soon as a booking is CONFIRMED.
+
+### New in 6.0 / 6.2: colours
+Loop **A is blue, B is yellow** (dark "B" text so it stays readable), so red only ever means *drop-off* or *full
+bus*. Your location is a **pink** dot; your own bus has a dark ring. The walking time label
+now sits above the "you are here" dot so it never covers the pickup pin.
+
+### New in 5.9: full bus sign, trip pins and walking route
+- **Full bus (F):** when a bus is full (on board + booked seats = capacity), the driver's Drive tab shows a big red
+  **"🚫 FULL · booked passengers only"** sign: the driver only lets on passengers who show a booking for that bus.
+  Someone who still gets on can always register on board (never refused, as they are already on the bus).
+- **📍 Pins:** the pickup (route colour) and drop-off (red) are marked on the map, both while choosing stops and on the ticket.
+- **Walking route to the pickup:** while the booking is CONFIRMED, the website follows the phone's location (GPS) and
+  shows a blue "you are here" dot and a **dotted walking line** to the pickup with *"🚶 5 min · 364 m"*, like a maps
+  app; the ticket says *"5 min walk to PASUM (364 m)"*, or *"You're at PASUM"* within 40 m. The route is worked out in
+  Java (`WalkRouter`, `/api/passenger/walk`): it asks the OpenStreetMap foot-routing service with `HttpURLConnection`
+  and reads the reply with String methods; without internet it uses a straight line (+30%) and says it is an estimate.
+  GPS needs the https address (or `localhost`, or the Tailscale Funnel link).
+
+### New in 5.6: "Are you on a bus right now?"
+Riders who got on without booking would be invisible: the bus could skip their stop or take a shortcut past it. So
+each time a passenger opens the website **without an active booking**, it asks *"Are you on a bus right now?"*.
+*Yes* → choose the bus (drop-down of buses in service, with the stop each is at) and where you get off (only stops
+ahead, in driving order, worked out in Java). A booking is created straight away as **BOARDED**, so the stop becomes a
+STOP in the driver's queue and no skip or shortcut misses it. *No* → the normal booking screen; the question comes back at the next log-in. There is also a
+link *"Already on a bus without a booking?"* under Book shuttle, and text-menu option 7.
+Java: `TransitSystem.dropoffChoices`, `registerOnBoard` (throws `DuplicateBookingException`, `InvalidInputException`,
+`InvalidStopSelectionException`; never "bus full", because the passenger is already on the bus); endpoints `/api/passenger/onboard-stops`, `/api/passenger/onboard`.
+
+### New in 5.5: Camera tab for drivers
+The AI passenger camera (and its CCTV cross-check) moved from the Drive tab to its own **Camera** tab, so the driver's
+tabs are Drive · Camera · Dispatch · Loop and the Drive tab stays short.
+
+### New in 5.1 - 5.4: map
+- Buses are small **bus icons** (stops stay round dots); tap one to show its label, tap again or the map to close.
+  Your own bus is bigger with an orange ring and always on top.
+- **Green shortcut preview (driver):** while a shortcut is offered, the live map shows the shortcut in **green** and the
+  normal route as **grey dashes** (both paths come from Java, `TransitSystem.shortcutOffer`), the website version of Member 2's
+  shortcut map popup, on the real street map.
+
+### New in 5.0: CCTV cross-check and demand forecast (the overview's "AI analytics")
+- **CCTV cross-check:** every camera count (phone AI camera, or the simulated CCTV in simulation mode, which uses Member
+  3's `OccupancySensorSimulator`) is compared with the bus's boarding/alighting tally. If they differ by 3 or more people,
+  the driver's camera card and the bus card on Dispatch show a warning, e.g. *"Camera counted 14, boarding tally is 6:
+  8 more people than booked. Riders without a booking?"*. The check is written to the trip log and the report
+  (`TransitSystem.cctvMismatch`, `cctvCheckText`).
+- **Demand forecast:** Dispatch has a *Demand forecast* card built from the booking history: the peak hours (at least 1.5x
+  the average and 3+ bookings), the busiest pickup stop in each, a recommendation ("start an extra bus towards KK12 15
+  minutes before 8 AM"), a *PEAK SOON* warning in the hour before a peak, and *CROWDED NOW* for stops with 5+ waiting
+  (`TransitSystem.bookingsByHour`, `peakHours`, `demandForecast`). The AI Dispatch Advisor and its offline tips use it,
+  and it is printed in the report.
+- `seed/bookings.txt` now holds two weeks of completed trips (73 bookings) so the forecast has history to work with.
+
+### Put the website online for everyone (Tailscale Funnel)
+The team shares the website with one public `https://` link made by **Tailscale Funnel**, for example
+`https://nextstop.<tailnet>.ts.net/`. The program still runs on a team laptop; Funnel forwards visitors from the
+internet to it with a real HTTPS certificate, so phones get GPS and the camera without installing our certificate.
+1. Install **Tailscale** on the laptop (tailscale.com/download) and sign in.
+2. One time, in the admin console (login.tailscale.com): **DNS** → enable **MagicDNS** and **HTTPS Certificates**.
+   In **Access Controls**, Funnel must be allowed; the default policy already has
+   `"nodeAttrs": [ { "target": ["*"], "attr": ["funnel"] } ]`.
+   Optional: rename the machine to `nextstop` so the link starts with `nextstop.`.
+3. Start NextStop as usual (`run-server.bat` / `./run-server.sh`).
+4. In a second terminal run:
+   `tailscale funnel --bg 8080`
+   Use the plain HTTP port 8080, not 8443: Funnel adds HTTPS itself with a real Tailscale certificate, so visitors get
+   no certificate warning, and because the link is `https://`, the phone's GPS and camera work. The command prints the
+   public link (`https://<machine>.<tailnet>.ts.net`); visitors do not need the Tailscale app.
+   - `tailscale serve status`: see what is being shared.
+   - `tailscale funnel reset`: stop sharing.
+- The link only works while that laptop is on, connected to Tailscale and running NextStop. Open it a few minutes
+  before a demo. Traffic goes through Tailscale's relay servers: fine for a class demo, but turn it off afterwards.
+- All data stays in `data/*.txt` on that laptop, so accounts, log-ins ("remember me" via `data/sessions.txt`) and
+  bookings are kept between restarts.
+- Optional, cloud hosting: the `Dockerfile` and "cloud mode" are still there. When a host sets the `PORT` environment
+  variable, `WebServer` opens just that port with plain HTTP and reads settings such as `API_KEY` from environment
+  variables. A cloud host must give the app a permanent disk, otherwise the txt files reset on every restart.
 
 ### New in 4.8: all processing in Java
 - The website no longer works anything out itself. The A / B lines on the booking screen come from
@@ -53,7 +253,7 @@ variables instead of `config.txt`. On your laptop nothing changes. Steps:
   (`TransitSystem.roadPathThrough`, Dijkstra). The JavaScript Dijkstra and stop-counting were removed; the website only
   displays what Java sends (hackathon rule: "the frontend must use the Java backend for all processing").
 
-### New in 4.7: team changes merged, and fixes
+### New in 4.7: team changes merged, and fixes (Swing and `src/nextstop` removed in 6.5)
 - **Team additions kept:** the `src/nextstop` module (console app, `NextStopEngine`, `RoadNetwork`, the Google-Maps-style
   **shortcut map popup** in the Swing driver window), AI reason codes in `AIServiceException`, and the regenerated
   `web/road-geometry.json` with real road shapes.
@@ -94,17 +294,18 @@ variables instead of `config.txt`. On your laptop nothing changes. Steps:
 
 ### New in 4.0: NextStop campus loop
 The project is now **NextStop**. The six JPPHB routes (AB, BA, C, D, 13, E) and their timetables are gone:
-- **One 23-stop loop, two directions.** **A** (UM Central → KK3/4/7 → APM…) and **B** (UM Central → KK9 → KK13…) visit the same stops in opposite
+- **One loop, two directions** (23 stops in 4.0, 20 since 6.4). **A** (UM Central → KK3/4/7 → APM…) and **B** (UM Central → KK9 → KK13…) visit the same stops in opposite
   order: UM Central → KK3/4/7 → APM → KK8/10 → API → KK11 → KK5 → KK12 → KK1 → PASUM → KTM Angkasapuri →
   Pantai Permai → Bangsar South → Engineering → International House → Flat SS17 → SK Sri Damai → Happy Mansion → Gate A →
-  Shell 17/22 → Seksyen 16 → KK13 → KK9 → back to UM Central (about 21.8 km per lap).
+  Shell 17/22 → Seksyen 16 → KK13 → KK9 → back to UM Central (about 21.8 km per lap; 6.4 removed KTM, Pantai Permai
+  and Bangsar South, 13.9 km).
 - **6 buses**, 3 each way, circulating continuously 7:30 AM – 10:00 PM with no timetable (about one bus every
   29 minutes in each direction, less when empty stops are skipped). Two of them are **express** buses.
 - **Booking picks the direction for you:** every bus with a free seat is checked, and the one that gets the passenger to
   the drop-off soonest (time to reach the pickup + ride) wins. No more changing buses at UM Central.
 - **Loop page** (replaces Schedule): each direction's stops in order, the next bus at every stop, where the buses are,
   lap length and time between buses. Weekends and the Friday prayer pause (12:30–2:30 PM) still apply.
-- **Compare nearby stops** (Ride → ⚖️ Compare stops, Swing, text menu option 6): enter two stops, how many minutes you
+- **Compare nearby stops** (Ride → ⚖️ Compare stops): enter two stops, how many minutes you
   walk to each, and your destination. NextStop checks every bus with a free seat (a bus that passes before you can walk
   there is caught on its next lap) and shows which stop gets you there first.
 - **Classes renamed to match the overview:** `CampusUser` (abstract) → `StudentUser`, `DriverUser`; `LoopBus` (abstract)
@@ -123,7 +324,7 @@ data tools (section 8) on a laptop with internet to replace them with real dista
 ### New in 2.3
 | Feature | Where |
 |---|---|
-| **Simulation mode**: buses drive their routes by themselves every 5 s and simulated riders (P05–P10) book trips, so the map, tickets and fuel/CO₂ numbers come alive for the demo video | Driver → Dispatch → ⚙️ Demo settings → *Simulation* |
+| **Simulation mode**: buses drive their routes by themselves (one stop every 15 s) and simulated riders (P05–P10) book trips, so the map, tickets and fuel/CO₂ numbers come alive for the demo video | Driver → Dispatch → ⚙️ Demo settings → *Simulation* |
 | **"Your bus is arriving" alert**: when the bus is 1 stop away the phone vibrates, chimes and shows a banner | Passenger ticket |
 | **Password hashing**: passwords are stored as salted SHA-256 (`sha256$salt$hash`), using the JDK's `MessageDigest`. Old plain-text passwords are upgraded at the next login | `User.java`, `data/users.txt` |
 | **Insights charts**: bookings per route, busiest pickup stops, bookings by hour | Driver → Dispatch |
@@ -141,10 +342,11 @@ Server messages (error details, AI replies, trip log) stay in English; everythin
 
 | Loop | Stops (then round again) | Buses |
 |---|---|---|
-| A (UM Central towards KK3) | UM Central → KK3/KK4/KK7 → APM → KK8/KK10 → API → KK11 → KK5 → KK12 → KK1 → PASUM → KTM Angkasapuri → Pantai Permai → Bangsar South → Faculty of Engineering → International House → Flat SS17 → SK Sri Damai → PJ220 Happy Mansion → Gate A → PJ233 Shell 17/22 → Perumahan Seksyen 16 → KK13 → KK9 | WXY 1234, VAB 5678, VKN 9012 (express) |
-| B (UM Central towards KK9) | the same stops in reverse order | WVA 3456, WPE 1313, WQE 2026 (express) |
+| A (UM Central towards KK3) | UM Central → KK3/KK4/KK7 → APM → KK8/KK10 → API → KK11 → KK5 → KK12 → KK1 → PASUM → Faculty of Engineering → International House → Flat SS17 → SK Sri Damai → PJ220 Happy Mansion → Gate A → PJ233 Shell 17/22 → Perumahan Seksyen 16 → KK13 → KK9 | WVA 3456, VAB 5678, VKN 9012 (express) |
+| B (UM Central towards KK9) | the same stops in reverse order | WXY 1234, WPE 1313, WQE 2026 (express) |
 
-The overview lists 22 stops; KK9 is kept as a 23rd stop between KK13 and UM Central.
+The overview lists 22 stops; KK9 is kept between KK13 and UM Central, and KTM Angkasapuri, Pantai Permai and Bangsar
+South are left to RapidKL (T789 runs between UM and Bangsar South / Pantai Hillpark), so the loop has 20 stops (13.9 km).
 
 **How "demand-responsive" works on the loop:**
 - Buses circulate all day but **only stop where someone is waiting or getting off**. The other stops are SKIP, and every
@@ -190,7 +392,7 @@ The server prints the addresses to use:
 On the first run, Windows asks about the firewall. Allow Java on **Private networks**.
 If it says *port already in use*, stop the other run (red ■ in NetBeans), or set `HTTP_PORT` / `HTTPS_PORT` in `config.txt`.
 
-`run.bat` shows the report's start menu: 1 Swing GUI, 2 text menu, 3 web server, 4 web server + GUI.
+`run.bat` / `run.sh` (or `run-server.*`, which does the same) compiles and starts the website; open an address it prints.
 Don't run two copies at once, because both write to the same `data/` files.
 
 ## 4. Open it on phones
@@ -223,10 +425,10 @@ demo ID and password for the chosen role (P01 / pass123 or D02 / drive123), and 
 *Create an account* is only shown for passengers. The app remembers the last role chosen on each device.
 
 **Driver page (3.0):** the top card shows the **next stop**, its distance and time, and who boards / gets off there
-(first names). After arriving, a **Boarded here** list lets the driver tap **No-show** for anyone who wasn't at the stop:
-their seat is freed and their ticket says they missed the bus. **🔊 Voice announcements** (the small 🔇/🔊 button on the Next stop card) read
+(first names). After arriving, a **Boarded here** card shows the bus code and who checked in (✓/⚠); no-shows come
+from the camera check (see *New in 6.3*). **🔊 Voice announcements** (the small 🔇/🔊 button on the Next stop card) read
 the next stop aloud in English or Bahasa Melayu. The full stop queue and the trip log fold away underneath.
-**Demo:** P03 books *KK3/KK4/KK7 → UM Central*; D02 presses *Drive to next required stop* (Lim boards), then taps *No-show*.
+**Demo:** P03 books *KK3/KK4/KK7 → UM Central*; with simulation on, D02's bus moves there by itself (Lim boards, shown with ⚠ until Lim checks in).
 
 **Forgot password (2.9, passengers):** after signing up, the passenger sees a **recovery code** once
 (e.g. `K7QM-2XPA-9RTD`, with a Copy button). On the login page, *Forgot password?* asks for the user ID, the recovery
@@ -240,17 +442,17 @@ Drivers don't sign up or reset passwords on the website.
 |---|---|---|
 | Passenger | P01 / pass123 (also P02–P04) | |
 | Simulated riders | P05–P10 | used by simulation mode; matric number `SIMULATED` |
-| Driver | D01 / drive123 | WXY 1234, bus A, starts **full** (39 on board + 1 reserved) |
+| Driver | D01 / drive123 | WXY 1234, bus B, starts at KK5 and **full** (39 on board + P02's reserved seat) |
 | Driver | D02 / drive123 | VAB 5678, bus A |
-| Driver | D03–D06 / drive123 | VKN 9012 (A, express), WVA 3456 and WPE 1313 (B), WQE 2026 (B, express) |
+| Driver | D03–D06 / drive123 | VKN 9012 (A, express), WVA 3456 (A), WPE 1313 (B), WQE 2026 (B, express) |
 
-1. **Reassignment:** P01 books **UM Central → KK8 / KK10**. WXY 1234 is at UM Central but full, so the booking goes to
-   **VKN 9012** (D03, express) with "Reassigned: WXY 1234 is full".
-2. **Driver queue and shortcut:** D03 sees SKIP for the empty stops, STOP UM Central, then STOP KK8/KK10, and a
-   **⚡ Shortcut available** box. Press *Take shortcut* or *Stay on route*, then *Drive to next required stop* twice.
+1. **Reassignment:** P01 books **KK5 → KK11**. WXY 1234 is at KK5 but full, so the booking goes to
+   **WQE 2026** (D06, express) with "Reassigned: WXY 1234 is full".
+2. **Driver queue and shortcut:** D06 sees SKIP for the empty stops, STOP KK5, then STOP KK11, and a
+   **⚡ Shortcut available** box. Press *Take shortcut* or *Stay on route*, then switch on simulation (Dispatch → ⚙️ Demo settings) and the bus drives there itself.
    The passenger's ticket changes to BOARDED, then the trip completes.
-3. **Compare nearby stops:** P02 → Ride → *⚖️ Compare stops*: KK12 (4 min walk) vs PASUM (6 min walk) to Bangsar
-   South. The best stop is marked; *Book from this stop* sets it as the pickup.
+3. **Simple ticket:** P02 books KK12 → Flat SS17. The ticket shows one big line (*Be at KK12 by …*), the four steps
+   (Booked → Bus coming → On board → Arrived) and hides the details under *Details*.
 4. **Simulation:** Driver → Dispatch → ⚙️ Demo settings → switch on *Simulation* and watch the buses move. After a minute the
    **Passenger time** card compares the average wait with a fixed 30-minute timetable (15 min).
 5. **AI camera:** D02 → Drive → *Test with a photo* (a picture of a group) or *Start camera* and point it at your team:
@@ -267,7 +469,7 @@ Drivers don't sign up or reset passwords on the website.
 ## 7. Project layout
 
 ```
-src/smarttransit/   32 Java classes (17 core + 8 exceptions + 6 Swing + WebServer)
+src/smarttransit/   26 Java classes (17 core + 8 exceptions + WebServer), one package
 web/                the website: index.html, app.js, common.js, i18n.js (EN/BM labels), style.css, icon
                     (sw.js only clears the offline cache left by the earlier installable version)
 web/vendor/leaflet  Leaflet 1.9.4 map library (BSD-2), browser-side only

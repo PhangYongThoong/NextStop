@@ -116,6 +116,7 @@ public class FileManager {
             Booking bk = new Booking(p[0].trim(), p[1].trim(), p[2].trim(), p[3].trim(), p[4].trim(), status,
                     Integer.parseInt(p[6].trim()), p[7].trim(), p[8].trim());
             if (p.length > 9) bk.setNextLeg(p[9].trim()); // connecting trip (field added in 2.3)
+            if (p.length > 10 && !p[10].trim().isEmpty()) bk.setBeBy(Long.parseLong(p[10].trim()));   // promised time (6.6)
             system.addBooking(bk);
         }
     }

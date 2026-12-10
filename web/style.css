@@ -239,7 +239,7 @@ html[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg
 .bus-marker.full { background: var(--red) !important; }
 .bus-marker.off { background: #64748b !important; opacity: .8; }
 .bus-marker.dimmed { opacity: .18; filter: grayscale(1); }
-.bus-marker.mine { outline: 3px solid #f59e0b; outline-offset: 1px; }
+.bus-marker.mine { outline: 3px solid #111827; outline-offset: 1px; }
 .bus-marker.live::after { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #4ade80; margin-left: 5px; vertical-align: 1px; animation: pulse 1.4s infinite; }
 @keyframes pulse { 50% { opacity: .2; } }
 
@@ -494,3 +494,133 @@ html[data-theme="dark"] .role-switch button.on { background: var(--primary-soft)
            max-height: calc(100vh - 100px) !important; max-height: calc(100dvh - 100px) !important; }
   .sheet-body { padding-top: 14px; }
 }
+
+/* CCTV cross-check line on the driver's camera card */
+.cctv-check { margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 13px; font-weight: 600; }
+.cctv-check.ok { background: var(--green-soft); color: var(--green); }
+.cctv-check.warn { background: var(--amber-soft); color: var(--text); border: 1px solid var(--amber); }
+
+/* a bus at the same stop as the user's own bus is drawn just below it, so both stay visible */
+.bus-marker.nudge { transform: translate(-50%, calc(-50% + 30px)); }
+.bus-dot.nudge { transform: translate(-50%, calc(-50% + 30px)); }
+
+/* buses as small points on the map; tap one to open its label */
+.bus-dot { display: flex; align-items: center; justify-content: center; position: relative; transform: translate(-50%, -50%);
+  width: 26px; height: 26px; border-radius: 8px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); cursor: pointer; }
+.bus-dot.full { background: var(--red) !important; }
+.bus-dot.off { background: #64748b !important; opacity: .8; }
+.bus-dot.dimmed { opacity: .18; filter: grayscale(1); }
+.bus-dot.mine { width: 32px; height: 32px; box-shadow: 0 0 0 3px #111827, 0 2px 8px rgba(0,0,0,.4); }
+.bus-dot.mine svg { width: 18px; height: 18px; }
+.bus-dot.live { animation: pulse 1.4s infinite; }
+.bus-marker { cursor: pointer; }
+
+/* "Are you on a bus?" question */
+.onb-icon { font-size: 44px; text-align: center; margin: 4px 0 6px; }
+.link-btn { background: none; border: 0; padding: 4px 0; color: var(--primary); font-weight: 700; font-size: 13.5px; cursor: pointer; text-align: left; }
+
+/* F: big FULL sign on the driver's Drive tab */
+.full-sign { background: var(--red); color: #fff; border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.full-sign b { font-size: 18px; letter-spacing: .02em; }
+.full-sign span { font-size: 13px; opacity: .95; }
+
+/* trip pins and walking label */
+.trip-pin { filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+.leaflet-tooltip.walk-label { background: #1a73e8; color: #fff; border: 0; border-radius: 10px; font-weight: 800; padding: 4px 9px; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+.leaflet-tooltip.walk-label::before { display: none; }
+
+/* boarding check */
+.bus-code { text-align: center; background: #111827; color: #fff; border-radius: 10px; padding: 4px 10px; line-height: 1.1; }
+.bus-code span { display: block; font-size: 10px; opacity: .75; text-transform: uppercase; letter-spacing: .5px; }
+.bus-code b { font-size: 22px; letter-spacing: 3px; }
+.here-name.ok { color: var(--green); }
+.here-name.warn { color: var(--amber); }
+.warn-text { color: var(--amber); font-weight: 700; }
+.check-box { margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; font-weight: 600; }
+.check-box.green { background: var(--green-soft); color: var(--green); }
+.check-box.amber { background: var(--amber-soft); color: var(--amber); }
+.check-box.red { background: var(--red-soft); color: var(--red); }
+.check-box.grey { background: var(--soft); color: var(--text); }
+.checking-note { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--amber-soft); color: var(--amber); font-weight: 700; font-size: 13.5px; }
+
+/* A / B options: the recommended bus */
+.opt-row.best { background: var(--green-soft); border-radius: 10px; padding: 6px 8px; margin: -2px -8px; }
+.opt-best { color: var(--green); font-weight: 800; margin-top: 2px; }
+
+/* wrong bus */
+.banner.wrong-bus { border: 2px solid var(--red); margin-bottom: 10px; }
+.wb-title { font-size: 15px; font-weight: 800; margin-bottom: 3px; }
+.wb-hint { opacity: .85; margin-top: 3px; }
+
+/* 6.6: "Be at … by" promise; 6.7: how the driver's bus moves */
+.be-at .be-at-main { font-size: 16px; margin-bottom: 2px; }
+.move-hint { margin-top: 10px; font-size: 13.5px; font-weight: 600; color: var(--muted); text-align: center; }
+.move-hint.warn { color: var(--amber); }
+
+/* E1: unconfirmed riders on the driver card */
+.unconf-card { border: 2px solid var(--amber); }
+.unconf-card .list-item { padding: 8px 0; gap: 8px; flex-wrap: wrap; }
+.here-name.bad { color: var(--red); }
+.unconf-warn { color: var(--amber); font-weight: 700; }
+.unconf-ok { color: var(--green); font-weight: 700; }
+.unconf-bad { color: var(--red); font-weight: 700; }
+
+/* simpler ticket and booking (sample) */
+.ticket-simple .tmain { border-left: 4px solid var(--line); padding: 4px 0 4px 12px; }
+.ticket-simple .tmain-text { font-size: 19px; font-weight: 700; line-height: 1.3; }
+.tsteps { display: flex; gap: 4px; }
+.tstep { flex: 1; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.tstep i { height: 6px; border-radius: 3px; background: var(--soft); }
+.tstep.done i { background: var(--line); opacity: .45; }
+.tstep.now i { background: var(--line); }
+.tstep.now span { color: inherit; }
+.tmore summary, .opt-more summary { cursor: pointer; font-weight: 700; color: var(--primary-text); font-size: 14px; }
+.opt-rec { border: 2px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.opt-rec-main { display: flex; gap: 8px; align-items: center; font-size: 17px; margin: 4px 0 2px; }
+.opt-more { margin-top: 8px; }
+#alertSlot:not(:empty), #checkinBox:not(:empty), #walkInfo:not(:empty) { margin-bottom: 10px; }
+
+/* ticket stop list while on board: passed stops folded, the bus's stop highlighted */
+.timeline li.passed { color: var(--muted); font-size: 13px; }
+.timeline li.passed::before { background: var(--line, var(--primary)); opacity: .4; }
+.timeline li.here { font-weight: 800; }
+.timeline li.here::before { background: var(--line, var(--primary)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--line, var(--primary)) 30%, transparent); }
+
+/* Loop page: map of the chosen loop, above its stop list */
+.loop-map { height: 300px; border-radius: 14px; margin-top: 14px; overflow: hidden; z-index: 0; }
+@media (max-width: 640px) { .loop-map { height: 230px; } }
+
+/* first-time guide (passengers): dimmed page with a hole around the button being explained */
+.tour-back { position: fixed; inset: 0; z-index: 9000; }
+.tour-hole { position: fixed; z-index: 9001; border-radius: 14px; pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, .62); outline: 3px solid #fff; transition: all .25s ease; }
+.tour-tip { position: fixed; z-index: 9002; background: var(--card); color: var(--text); border-radius: 16px;
+  padding: 16px; box-shadow: 0 12px 40px rgba(0,0,0,.3); transition: top .25s ease, left .25s ease; }
+.tour-count { font-size: 12px; font-weight: 700; color: var(--muted); }
+.tour-title { font-size: 17px; font-weight: 800; margin: 4px 0 6px; }
+.tour-text { font-size: 14px; line-height: 1.5; }
+.tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+
+/* passengers: the name card, language, theme and log-out buttons moved to the Profile tab; only the guide button stays at the top */
+body.profile-ui .topbar .top-setting { display: none; }
+body.is-driver .passenger-only { display: none; }
+body:not(.is-driver) .driver-only { display: none; }
+.avatar-lg { width: 56px; height: 56px; font-size: 20px; flex: none; }
+.set-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid rgba(127,127,127,.15); }
+.set-row:first-of-type { border-top: 0; }
+.set-row .em { font-size: 20px; }
+.seg { display: inline-flex; background: rgba(127,127,127,.12); border-radius: 12px; padding: 3px; }
+.seg button { border: 0; background: none; padding: 7px 14px; border-radius: 9px; font-weight: 700; color: var(--muted); cursor: pointer; }
+.seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+
+/* driver Drive card: one line for the load instead of the bus header and three boxes */
+.load-line { display: flex; align-items: center; gap: 8px; font-size: 15px; margin-bottom: 8px; }
+
+.trips-toggle { margin-top: 8px; }
+/* drivers: the top bar is empty now, so the route picker goes to the top-right corner */
+body.is-driver #routePicker { top: calc(14px + env(safe-area-inset-top)); right: 14px; }
+
+/* the menu opens under the button, lined up on the right, so the button itself never moves */
+#routePickerMenu { position: absolute; top: 100%; right: 0; white-space: nowrap; }
+#routePickerMenu .rp-item { justify-content: flex-start; }
+#routePickerMenu .rp-item b { min-width: 18px; }
